@@ -158,7 +158,7 @@ async function essayFeedback(ownerId, { conceptId, questionText, answerText, ass
 // (SUB module) exists to cite from directly.
 async function askWithSource(ownerId, { question, concept: conceptId, assessmentItemId, questionId }) {
   let concept = conceptId ? await Concept.findById(conceptId) : null;
-  if (assessmentItemId) {
+  if (assessmentItemId && mongoose.isValidObjectId(assessmentItemId)) {
     const attempt = await AssessmentItem.findOne({
       _id: assessmentItemId,
       owner: ownerId,
@@ -202,7 +202,8 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
     response: answer,
     sources,
   });
-  if (assessmentItemId) {
+  await aiHelpService.recordHelp(ownerId, assessmentItemId, concept?.id, 'qa');
+  if (assessmentItemId && mongoose.isValidObjectId(assessmentItemId)) {
     await AssessmentItem.updateOne(
       { _id: assessmentItemId, owner: ownerId, status: 'in_progress' },
       { $addToSet: { aiHelpQuestionIds: questionId } },
