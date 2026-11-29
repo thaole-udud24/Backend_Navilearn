@@ -78,31 +78,6 @@ async function getOwned(id, requester) {
   );
   const questionById = new Map(questions.map((q) => [String(q._id), q]));
 
-  // BE-AIA-16: một câu có gọi AI nhiều lần vẫn chỉ tính một lần.
-  const helpedIds = new Set(attempt.aiHelpQuestionIds.map(String));
-  const aiHelpRatio = allowedQuestionIds.length
-    ? allowedQuestionIds.filter((questionId) => helpedIds.has(questionId)).length
-      / allowedQuestionIds.length
-    : 0;
-
-  const rule = await businessRuleService.getByCode('BR-15');
-  const threshold = Number(rule.value);
-  const verificationRequired =
-    !attempt.independentCheck && rule.isActive && aiHelpRatio > threshold;
-
-  if (verificationRequired) {
-    const hasQuestions = await QuestionItem.exists({
-      concept: attempt.concept,
-      status: 'active',
-    });
-    if (!hasQuestions) {
-      throw ApiError.conflict(
-        'Chưa có câu hỏi để tạo bài kiểm chứng độc lập',
-        'INDEPENDENT_CHECK_UNAVAILABLE',
-      );
-    }
-  }
-
   const plain = item.toObject();
   plain.answers = plain.answers.map((a) => {
     const q = questionById.get(String(a.question));
@@ -233,6 +208,31 @@ async function submit(id, requesterId, answers) {
 
   const questions = await QuestionItem.find({ _id: { $in: allowedQuestionIds } });
   const questionById = new Map(questions.map((q) => [String(q._id), q]));
+
+  // BE-AIA-16: một câu có gọi AI nhiều lần vẫn chỉ tính một lần.
+  const helpedIds = new Set((attempt.aiHelpQuestionIds ?? []).map(String));
+  const aiHelpRatio = allowedQuestionIds.length
+    ? allowedQuestionIds.filter((questionId) => helpedIds.has(questionId)).length
+      / allowedQuestionIds.length
+    : 0;
+
+  const rule = await businessRuleService.getByCode('BR-15');
+  const threshold = Number(rule.value);
+  const verificationRequired =
+    !attempt.independentCheck && rule.isActive && aiHelpRatio > threshold;
+
+  if (verificationRequired) {
+    const hasQuestions = await QuestionItem.exists({
+      concept: attempt.concept,
+      status: 'active',
+    });
+    if (!hasQuestions) {
+      throw ApiError.conflict(
+        'Chưa có câu hỏi để tạo bài kiểm chứng độc lập',
+        'INDEPENDENT_CHECK_UNAVAILABLE',
+      );
+    }
+  }
 
   const flagByQuestion = new Map(attempt.answers.map((a) => [String(a.question), a.flagged]));
   const { gradedAnswers, score } = await gradeAnswers(
