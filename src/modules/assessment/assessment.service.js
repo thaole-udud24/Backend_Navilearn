@@ -212,14 +212,12 @@ async function submit(id, requesterId, answers) {
   // BE-AIA-16: một câu có gọi AI nhiều lần vẫn chỉ tính một lần.
   const helpedIds = new Set((attempt.aiHelpQuestionIds ?? []).map(String));
   const aiHelpRatio = allowedQuestionIds.length
-    ? allowedQuestionIds.filter((questionId) => helpedIds.has(questionId)).length
-      / allowedQuestionIds.length
+    ? allowedQuestionIds.filter((questionId) => helpedIds.has(questionId)).length / allowedQuestionIds.length
     : 0;
 
   const rule = await businessRuleService.getByCode('BR-15');
   const threshold = Number(rule.value);
-  const verificationRequired =
-    !attempt.independentCheck && rule.isActive && aiHelpRatio > threshold;
+  const verificationRequired = !attempt.independentCheck && rule.isActive && aiHelpRatio > threshold;
 
   if (verificationRequired) {
     const hasQuestions = await QuestionItem.exists({
@@ -274,16 +272,11 @@ async function submit(id, requesterId, answers) {
   // BE-AIA-17: chưa dùng kết quả có AI hỗ trợ vượt ngưỡng làm bằng chứng Mastery.
   const masteryItem = verificationRequired
     ? null
-    : await masteryService.upsertForAttempt(
-        requesterId,
-        attempt.concept,
-        attempt.score,
-        'initial_grading',
-        {
-          independentCheck: attempt.independentCheck,
-          evidenceType: config.kind,
-        },
-      );
+    : await masteryService.upsertForAttempt(requesterId, attempt.concept, attempt.score, 'initial_grading', {
+        independentCheck: attempt.independentCheck,
+        evidenceType: config.kind,
+        aiLevel: attempt.aiHelpLevel ?? 0,
+      });
 
   if (config.kind === 'placement' && !verificationRequired) {
     await masteryService.initializeFromPlacement(requesterId, [
@@ -329,7 +322,7 @@ async function startRetryWrong(ownerId, previousAttemptId) {
 async function startAutoAttempt(
   ownerId,
   conceptId,
-  { kind, title, passScore, configQuestionIds, attemptQuestionIds, independentCheck }
+  { kind, title, passScore, configQuestionIds, attemptQuestionIds, independentCheck },
 ) {
   let config = await AssessmentConfigItem.findOne({ concept: conceptId, kind, status: 'active' });
   if (!config) {

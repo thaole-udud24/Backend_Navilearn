@@ -34,10 +34,13 @@ const assessmentSchema = new mongoose.Schema(
     // UC-ASM-13 retry-wrong-only attempts narrow grading to a subset of the config's questions.
     questionsOverride: { type: [mongoose.Schema.Types.ObjectId], ref: 'QuestionItem', default: [] },
     independentCheck: { type: Boolean, default: false }, // UC-ASM-12
+    // Server-recorded AI assistance used by mastery weighting and dependency-risk detection.
+    aiHelpLevel: { type: Number, min: 0, max: 4, default: 0 },
+    aiHelpCount: { type: Number, min: 0, default: 0 },
     aiHelpQuestionIds: {
-    type: [mongoose.Schema.Types.ObjectId],
-    ref: 'QuestionItem',
-    default: [],
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'QuestionItem',
+      default: [],
     },
     aiHelpRatio: { type: Number, min: 0, max: 1, default: 0 },
     verificationRequired: { type: Boolean, default: false },
