@@ -45,10 +45,17 @@ const generateTemplateSchema = z
   })
   .refine((o) => o.topic || o.conceptId, { message: 'Provide a topic or a concept' });
 
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+
 const askSchema = z.object({
   question: z.string().min(1).max(2000),
   concept: z.string().optional(),
-});
+  assessmentItemId: objectId.optional(),
+  questionId: objectId.optional(),
+}).refine(
+  (data) => Boolean(data.assessmentItemId) === Boolean(data.questionId),
+  { message: 'assessmentItemId và questionId phải được gửi cùng nhau' },
+);
 
 const explainWrongSchema = z.object({
   assessmentItemId: z.string().min(1),

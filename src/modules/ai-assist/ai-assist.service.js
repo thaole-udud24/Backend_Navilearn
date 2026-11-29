@@ -13,6 +13,8 @@ const masteryService = require('../mastery/mastery.service');
 const planningService = require('../planning/planning.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 
+const AssessmentConfigItem = require('../assessment-config/assessment-config.model');
+
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
 function tokenize(text) {
@@ -146,8 +148,28 @@ async function essayFeedback(ownerId, { conceptId, questionText, answerText }) {
 
 // UC-AIA-02: grounded Q&A — "source" is the matched concept's own description until a document store
 // (SUB module) exists to cite from directly.
-async function askWithSource(ownerId, { question, concept: conceptId }) {
+async function askWithSource(ownerId, { question, concept: conceptId, assessmentItemId, questionId }) {
   let concept = conceptId ? await Concept.findById(conceptId) : null;
+  if (assessmentItemId) {
+    const attempt = await AssessmentItem.findOne({
+      _id: assessmentItemId,
+      owner: ownerId,
+      status: 'in_progress',
+      independentCheck: false,
+    });
+    if (!attempt) {
+      throw ApiError.badRequest('Lượt làm bài không hợp lệ', 'INVALID_ATTEMPT');
+    }
+
+    const config = await AssessmentConfigItem.findById(attempt.assessmentConfig);
+    const allowedIds = attempt.questionsOverride.length
+      ? attempt.questionsOverride
+      : config?.questions ?? [];
+
+    if (!allowedIds.some((id) => String(id) === questionId)) {
+      throw ApiError.badRequest('Câu hỏi không thuộc lượt làm bài', 'INVALID_QUESTION');
+    }
+  }
   if (!concept) {
     const terms = tokenize(question);
     concept = terms.length
@@ -171,7 +193,12 @@ async function askWithSource(ownerId, { question, concept: conceptId }) {
     response: answer,
     sources,
   });
-
+  if (assessmentItemId) {
+    await AssessmentItem.updateOne(
+      { _id: assessmentItemId, owner: ownerId, status: 'in_progress' },
+      { $addToSet: { aiHelpQuestionIds: questionId } },
+    );
+  }
   return { answer, sources };
 }
 
