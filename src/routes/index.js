@@ -33,6 +33,7 @@ const studentDocumentRoutes = require('../modules/student-document/student-docum
 const studentSubjectRoutes = require('../modules/student-subject/student-subject.routes');
 const supportRoutes = require('../modules/support/support.routes');
 const wrongItemRoutes = require('../modules/wrong-item/wrong-item.routes');
+const studentInsightsRoutes = require('../modules/student-insights/student-insights.routes');
 
 const router = express.Router();
 
@@ -75,5 +76,6 @@ router.use('/student-documents', studentDocumentRoutes);
 router.use('/student-subject-items', studentSubjectRoutes);
 router.use('/support-items', supportRoutes);
 router.use('/wrong-items', wrongItemRoutes);
+router.use('/student-insights', studentInsightsRoutes);
 
 module.exports = router;
