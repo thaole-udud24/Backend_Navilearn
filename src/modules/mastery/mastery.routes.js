@@ -20,6 +20,7 @@ const router = express.Router();
 // content-complete) — the mastery score itself is still derived only by grading.
 router.use(authenticate, authorize(ROLES.STUDENT));
 router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
+router.get('/progress-analysis', validate(listQuerySchema, 'query'), ctrl.progressAnalysisCtrl);
 router.get('/export', validate(exportQuerySchema, 'query'), ctrl.exportReportCtrl);
 router.post('/complete', validate(markContentCompleteSchema), ctrl.markContentCompleteCtrl);
 router.post('/open', validate(openContentSchema), ctrl.openContentCtrl);
