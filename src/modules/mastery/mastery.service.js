@@ -106,6 +106,43 @@ async function listForOwner(ownerId, query, requester) {
   return { items, meta: buildMeta(page, limit, total) };
 }
 
+// UC-MST-04: summarize assessed concepts without pagination so the result reflects the whole subject.
+async function getProgressAnalysis(ownerId, { subjectId } = {}, requester) {
+  const subjectIds = await resolveSubjectConceptIds(subjectId, requester);
+  const filter = { owner: ownerId, attemptsCount: { $gt: 0 } };
+  if (subjectIds) filter.concept = { $in: subjectIds };
+  const [items, thresholds] = await Promise.all([
+    MasteryItem.find(filter).populate('concept', 'name'),
+    businessRuleService.getThresholds(),
+  ]);
+  const concepts = items.filter((item) => item.concept).map((item) => {
+    const evidence = item.history.filter((entry) => entry.reason !== 'content_completed');
+    const firstScore = evidence.length ? evidence[0].score : item.score;
+    return {
+      concept: { _id: item.concept._id, name: item.concept.name },
+      score: item.score,
+      level: item.level,
+      attemptsCount: item.attemptsCount,
+      change: item.score - firstScore,
+    };
+  });
+  const strong = concepts.filter((item) => item.attemptsCount >= MIN_ATTEMPTS_FOR_LEVEL &&
+    item.score >= thresholds['mastery.proficient']);
+  const weak = concepts.filter((item) => item.score < thresholds['mastery.proficient'] ||
+    item.attemptsCount < MIN_ATTEMPTS_FOR_LEVEL);
+  const averageScore = concepts.length
+    ? Math.round(concepts.reduce((sum, item) => sum + item.score, 0) / concepts.length)
+    : 0;
+  return {
+    assessedCount: concepts.length,
+    averageScore,
+    strongCount: strong.length,
+    weakCount: weak.length,
+    strong: strong.sort((a, b) => b.score - a.score).slice(0, 5),
+    weak: weak.sort((a, b) => a.score - b.score).slice(0, 5),
+  };
+}
+
 async function getOwned(id, requester) {
   const item = await MasteryItem.findById(id).populate('concept', 'name');
   if (!item) throw ApiError.notFound('Mastery record not found');
@@ -279,6 +316,7 @@ async function exportReport(ownerId, { concept, from, to } = {}) {
 
 module.exports = {
   listForOwner,
+  getProgressAnalysis,
   getOwned,
   findRaw,
   upsertForAttempt,

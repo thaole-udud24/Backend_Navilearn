@@ -7,6 +7,11 @@ const listCtrl = asyncHandler(async (req, res) => {
   return ok(res, items, 'OK', meta);
 });
 
+const progressAnalysisCtrl = asyncHandler(async (req, res) => {
+  const analysis = await service.getProgressAnalysis(req.user.id, req.query, req.user);
+  return ok(res, analysis);
+});
+
 const getCtrl = asyncHandler(async (req, res) => {
   const item = await service.getOwned(req.params.id, req.user);
   const payload = { ...item.toObject(), learningState: service.computeDisplayState(item) };
@@ -40,6 +45,7 @@ const exportReportCtrl = asyncHandler(async (req, res) => {
 
 module.exports = {
   listCtrl,
+  progressAnalysisCtrl,
   getCtrl,
   getTrendCtrl,
   setGoalCtrl,
