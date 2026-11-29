@@ -34,6 +34,7 @@ jest.mock('../assessment-config/assessment-config.model');
 jest.mock('../question-bank/question-bank.model');
 jest.mock('../mastery/mastery.service');
 jest.mock('../wrong-item/wrong-item.service');
+jest.mock('../business-rule/business-rule.service');
 
 describe('submit() (security/correctness)', () => {
   const AssessmentItem = require('./assessment.model');
@@ -41,6 +42,7 @@ describe('submit() (security/correctness)', () => {
   const QuestionItem = require('../question-bank/question-bank.model');
   const masteryService = require('../mastery/mastery.service');
   const wrongItemService = require('../wrong-item/wrong-item.service');
+  const businessRuleService = require('../business-rule/business-rule.service');
   const { submit } = require('./assessment.service');
 
   const baseAttempt = () => ({
@@ -64,6 +66,7 @@ describe('submit() (security/correctness)', () => {
     masteryService.upsertForAttempt.mockResolvedValue({ score: 55 });
     wrongItemService.recordWrong.mockResolvedValue(undefined);
     wrongItemService.markMastered.mockResolvedValue(undefined);
+    businessRuleService.getByCode.mockResolvedValue({ value: 0.7, isActive: true });
   });
 
   it('throws a clean 404 instead of crashing when the config was deleted mid-attempt', async () => {

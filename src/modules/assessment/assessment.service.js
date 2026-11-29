@@ -8,6 +8,7 @@ const wrongItemService = require('../wrong-item/wrong-item.service');
 const aiAssistService = require('../ai-assist/ai-assist.service');
 const knowledgeService = require('../knowledge/knowledge.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+const businessRuleService = require('../business-rule/business-rule.service');
 
 async function start(ownerId, assessmentConfigId) {
   const config = await AssessmentConfigItem.findOne({ _id: assessmentConfigId, status: 'active' });
@@ -208,6 +209,31 @@ async function submit(id, requesterId, answers) {
   const questions = await QuestionItem.find({ _id: { $in: allowedQuestionIds } });
   const questionById = new Map(questions.map((q) => [String(q._id), q]));
 
+  // BE-AIA-16: một câu có gọi AI nhiều lần vẫn chỉ tính một lần.
+  const helpedIds = new Set((attempt.aiHelpQuestionIds ?? []).map(String));
+  const aiHelpRatio = allowedQuestionIds.length
+    ? allowedQuestionIds.filter((questionId) => helpedIds.has(questionId)).length
+      / allowedQuestionIds.length
+    : 0;
+
+  const rule = await businessRuleService.getByCode('BR-15');
+  const threshold = Number(rule.value);
+  const verificationRequired =
+    !attempt.independentCheck && rule.isActive && aiHelpRatio > threshold;
+
+  if (verificationRequired) {
+    const hasQuestions = await QuestionItem.exists({
+      concept: attempt.concept,
+      status: 'active',
+    });
+    if (!hasQuestions) {
+      throw ApiError.conflict(
+        'Chưa có câu hỏi để tạo bài kiểm chứng độc lập',
+        'INDEPENDENT_CHECK_UNAVAILABLE',
+      );
+    }
+  }
+
   const flagByQuestion = new Map(attempt.answers.map((a) => [String(a.question), a.flagged]));
   const { gradedAnswers, score } = await gradeAnswers(
     filteredAnswers,
@@ -226,6 +252,8 @@ async function submit(id, requesterId, answers) {
   attempt.submittedAt = new Date();
   attempt.updatedBy = requesterId;
   attempt.scoreHistory.push({ score, reason: 'initial_grading', changedBy: requesterId });
+  attempt.aiHelpRatio = aiHelpRatio;
+  attempt.verificationRequired = verificationRequired;
   await attempt.save();
 
   // Sổ câu sai: record every wrong answer; a question answered correctly while retrying from the
@@ -243,21 +271,36 @@ async function submit(id, requesterId, answers) {
     }),
   );
 
-  const masteryItem = await masteryService.upsertForAttempt(requesterId, attempt.concept, attempt.score, 'initial_grading', {
-    independentCheck: attempt.independentCheck,
-    evidenceType: config.kind,
-    aiLevel: attempt.aiHelpLevel,
-  });
-  if (config.kind === 'placement') {
+  // BE-AIA-17: chưa dùng kết quả có AI hỗ trợ vượt ngưỡng làm bằng chứng Mastery.
+  const masteryItem = verificationRequired
+    ? null
+    : await masteryService.upsertForAttempt(
+        requesterId,
+        attempt.concept,
+        attempt.score,
+        'initial_grading',
+        {
+          independentCheck: attempt.independentCheck,
+          evidenceType: config.kind,
+        },
+      );
+
+  if (config.kind === 'placement' && !verificationRequired) {
     await masteryService.initializeFromPlacement(requesterId, [
       { concept: attempt.concept, scorePercent: score },
     ]);
   }
 
   attempt.masteryBefore = masteryBefore;
-  attempt.masteryAfter = masteryItem?.score ?? null;
-  await attempt.save();
+  attempt.masteryAfter = masteryItem?.score ?? masteryBefore;
 
+  if (verificationRequired) {
+    // Hàm này đã có sẵn trong assessment.service.js.
+    const check = await startIndependentCheck(requesterId, attempt.concept);
+    attempt.verificationAttempt = check._id;
+  }
+
+  await attempt.save();
   return attempt;
 }
 
