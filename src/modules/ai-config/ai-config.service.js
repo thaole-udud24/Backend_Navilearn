@@ -123,7 +123,7 @@ async function testCurrentConfig(adminId, question, ip = '') {
   }
 }
 
-async function updateCurrentConfig(adminId, input) {
+async function updateCurrentConfig(adminId, input, ip = '') {
   const current = await getCurrentConfig();
 
   await AiServiceSettings.findByIdAndUpdate(
@@ -146,7 +146,13 @@ async function updateCurrentConfig(adminId, input) {
     { upsert: true, runValidators: true, new: true },
   );
 
-  return getCurrentConfig();
+  const updated = await getCurrentConfig();
+  await audit.record({ actorId: adminId, action: 'ai.config.update', targetType: 'ai_config',
+    targetId: 'current', meta: {
+      before: { model: current.model, limits: current.limits },
+      after: { model: updated.model, limits: updated.limits },
+    }, ip });
+  return updated;
 }
 
 module.exports = {

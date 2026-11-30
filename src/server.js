@@ -3,16 +3,22 @@ const logger = require('./config/logger');
 const { connectDB } = require('./config/db');
 const app = require('./app');
 const { startFallingBehindJob } = require('./modules/risk/risk.job');
+const { startBackupScheduler } = require('./modules/data-retention/backup.service');
+const { startAlertMonitor } = require('./modules/monitoring/system-monitor.service');
 
 // Separated from app.js so tests can import app without opening a real port/DB connection.
 async function start() {
   await connectDB();
   const server = app.listen(env.PORT, () => logger.info(`Server listening on port ${env.PORT}`));
   const stopFallingBehindJob = startFallingBehindJob();
+  const stopBackupScheduler = startBackupScheduler(logger);
+  const stopAlertMonitor = startAlertMonitor(logger);
 
   const shutdown = (signal) => () => {
     logger.info(`${signal} received, shutting down`);
     stopFallingBehindJob();
+    stopBackupScheduler();
+    stopAlertMonitor();
     server.close(() => process.exit(0));
   };
   process.on('SIGINT', shutdown('SIGINT'));
