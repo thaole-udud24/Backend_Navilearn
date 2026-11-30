@@ -9,6 +9,8 @@ const {
   listQuerySchema,
   idParamsSchema,
   updateCurrentConfigSchema,
+  featureParamsSchema,
+  toggleFeatureSchema,
 } = require('./ai-config.validation');
 const ctrl = require('./ai-config.controller');
 
@@ -23,6 +25,13 @@ router.patch(
   authorize(ROLES.ADMIN),
   validate(updateCurrentConfigSchema),
   ctrl.updateCurrentConfigCtrl,
+);
+router.patch(
+  '/current/features/:feature',
+  authorize(ROLES.ADMIN),
+  validate(featureParamsSchema, 'params'),
+  validate(toggleFeatureSchema),
+  ctrl.toggleFeatureCtrl,
 );
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.patch(

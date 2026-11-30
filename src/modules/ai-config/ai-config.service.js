@@ -4,6 +4,8 @@ const AiConfigItem = require('./ai-config.model');
 const { ROLES } = require('../../shared/roles');
 const env = require('../../config/env');
 const AiServiceSettings = require('./ai-config.settings.model');
+const { FEATURE_KEYS } = require('./ai-config.features');
+const audit = require('../../shared/audit-log');
 
 async function create(ownerId, data) {
   return AiConfigItem.create({ owner: ownerId, createdBy: ownerId, ...data });
@@ -60,6 +62,7 @@ async function getCurrentConfig() {
     model: saved?.model ?? env.GEMINI_MODEL,
     mode: env.GEMINI_API_KEY ? 'live' : 'stub',
     apiKeyConfigured: Boolean(env.GEMINI_API_KEY),
+    features: Object.fromEntries(FEATURE_KEYS.map((key) => [key, saved?.features?.[key] ?? true])),
     limits: {
       requestsPerStudentPerDay: null,
       maxPromptChars: saved?.maxPromptChars ?? null,
@@ -67,6 +70,30 @@ async function getCurrentConfig() {
     },
     updatedAt: saved?.updatedAt ?? null,
   };
+}
+
+async function setFeatureEnabled(adminId, feature, enabled, ip = '') {
+  if (!FEATURE_KEYS.includes(feature) || typeof enabled !== 'boolean') {
+    throw ApiError.badRequest('Invalid AI feature or status', 'INVALID_AI_FEATURE');
+  }
+
+  await AiServiceSettings.findByIdAndUpdate(
+    'current',
+    {
+      $set: { [`features.${feature}`]: enabled, updatedBy: adminId },
+      $setOnInsert: { model: env.GEMINI_MODEL, createdBy: adminId },
+    },
+    { upsert: true, runValidators: true, new: true },
+  );
+  await audit.record({
+    actorId: adminId,
+    action: 'ai.feature.toggle',
+    targetType: 'ai_feature',
+    targetId: feature,
+    meta: { enabled },
+    ip,
+  });
+  return getCurrentConfig();
 }
 
 async function updateCurrentConfig(adminId, input) {
@@ -104,4 +131,5 @@ module.exports = {
   remove,
   getCurrentConfig,
   updateCurrentConfig,
+  setFeatureEnabled,
 };
