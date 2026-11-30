@@ -35,7 +35,7 @@ async function purgeDocuments(db, root, filter) {
     await Promise.all([
       collection(db, Goal).updateMany({ owner: doc.owner, documentIds: doc._id }, { $pull: { documentIds: doc._id } }),
       collection(db, Proposal).deleteMany({ owner: doc.owner, sourceDocument: doc._id }),
-      collection(db, AiAssist).deleteMany({ owner: doc.owner, 'sources.documentId': doc._id, 'sources.type': 'personal' }),
+      collection(db, AiAssist).deleteMany({ owner: doc.owner, sources: { $elemMatch: { documentId: doc._id, type: 'personal' } } }),
     ]);
     await docs.deleteOne({ _id: doc._id, owner: doc.owner });
   }

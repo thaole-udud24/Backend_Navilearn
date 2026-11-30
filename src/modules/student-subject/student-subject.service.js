@@ -41,7 +41,7 @@ async function create(ownerId, data) {
 
 async function listForOwner(ownerId, query) {
   const { page, limit, skip } = parsePagination(query);
-  const filter = { owner: ownerId, archivedAt: query.status === 'archived' ? { $ne: null } : null };
+  const filter = { owner: ownerId, deletedAt: null, archivedAt: query.status === 'archived' ? { $ne: null } : null };
   const [items, total] = await Promise.all([
     StudentSubjectItem.find(filter)
       .sort({ pinned: -1, displayOrder: 1, createdAt: -1 })

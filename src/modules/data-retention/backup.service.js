@@ -271,6 +271,10 @@ async function restoreBackup(id, actorId, ip) {
     if (restoredFileCount !== backup.fileCount) throw ApiError.badRequest('Restored file count mismatch');
     await replayDeletions(target, targetUploadDir);
     for (const name of Object.keys(counts)) counts[name] = await target.collection(name).countDocuments();
+    restoredFileCount = 0;
+    for await (const file of uploadFiles(targetUploadDir)) {
+      if (file.relative) restoredFileCount += 1;
+    }
     for (const [name, specs] of indexSpecs) {
       for (const spec of specs) {
         if (spec.name === '_id_') continue;
