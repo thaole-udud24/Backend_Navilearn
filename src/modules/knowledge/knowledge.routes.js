@@ -1,4 +1,6 @@
 const express = require('express');
+const multer = require('multer');
+const ApiError = require('../../utils/ApiError');
 const authenticate = require('../../middlewares/authenticate');
 const authorize = require('../../middlewares/authorize');
 const validate = require('../../middlewares/validate');
@@ -11,10 +13,12 @@ const {
   idParamsSchema,
   importSchema,
   copyStructureSchema,
+  importStructureSchema,
 } = require('./knowledge.validation');
 const ctrl = require('./knowledge.controller');
 
 const router = express.Router();
+const readUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } }).single('file');
 
 router.use(authenticate);
 router.get('/export', authorize(ROLES.ADMIN), ctrl.exportCtrl);
@@ -39,6 +43,12 @@ router.patch(
 );
 // Sample structures (a top-level concept and everything below it): admin tools.
 router.get('/:id/validate', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'), ctrl.validateStructureCtrl);
+router.get('/:id/structure', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'), ctrl.getStructureCtrl);
+router.post('/:id/structure/read-xlsx', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'),
+  (req, res, next) => readUpload(req, res, (error) => next(error ? ApiError.badRequest('Tệp XLSX tối đa 2 MB') : undefined)),
+  ctrl.readStructureXlsxCtrl);
+router.post('/:id/structure/import', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'),
+  validate(importStructureSchema), ctrl.importStructureCtrl);
 router.post(
   '/:id/copy',
   authorize(ROLES.ADMIN),
