@@ -36,28 +36,30 @@ function scheduleWarnings(plans, threshold, dismissals, now) {
   for (const plan of plans) {
     const byChapter = new Map();
     for (const s of plan.sessions ?? []) {
+      if (s.status === 'cancelled') continue;
       const chapter = s.chapterTitle?.trim();
-      if (!chapter) continue; // no stage grouping on this session — nothing to evaluate it against
-      if (!byChapter.has(chapter)) byChapter.set(chapter, []);
-      byChapter.get(chapter).push(s);
+      // Manual plans have no chapterTitle; treat their ungrouped sessions as one plan stage.
+      const groupKey = chapter || '__plan__';
+      if (!byChapter.has(groupKey)) byChapter.set(groupKey, { title: chapter || plan.title, sessions: [] });
+      byChapter.get(groupKey).sessions.push(s);
     }
-    for (const [chapter, sessions] of byChapter) {
+    for (const [groupKey, { title, sessions }] of byChapter) {
       const total = sessions.length;
-      const due = sessions.filter((s) => s.status !== 'cancelled' && new Date(s.startAt) <= now);
+      const due = sessions.filter((s) => new Date(s.startAt) <= now);
       if (due.length === 0) continue; // no session in this chặng was due yet — nothing to judge
       const done = sessions.filter((s) => s.status === 'done');
       const expectedPercent = Math.round((due.length / total) * 100);
       const actualPercent = Math.round((done.length / total) * 100);
       const gap = expectedPercent - actualPercent;
       if (gap < threshold) continue;
-      const key = `schedule:${plan._id}:${chapter}`;
+      const key = `schedule:${plan._id}:${groupKey}`;
       if (isSuppressed(dismissals, key, now)) continue;
       const missedCount = due.filter((s) => s.status !== 'done').length;
       warnings.push({
         key,
         type: 'schedule',
         severity: gap >= threshold * 2 ? 'cao' : 'trung_binh',
-        title: `${chapter} có nguy cơ trễ tiến độ`,
+        title: `${title} có nguy cơ trễ tiến độ`,
         reason: `Tiến độ ${actualPercent}% so với kế hoạch ${expectedPercent}%. Nguyên nhân: bỏ lỡ ${missedCount} buổi học.`,
         actions: ['replan', 'keep', 'snooze'],
         planId: String(plan._id),
@@ -408,13 +410,36 @@ async function listAllMasteries(ownerId) {
   return all;
 }
 
+async function listAllActivePlans(ownerId) {
+  const all = [];
+  const limit = 100;
+  let page = 1;
+  let items;
+  do {
+    ({ items } = await planningService.listForOwner(ownerId, { status: 'active', page, limit }));
+    all.push(...items);
+    page += 1;
+  } while (items.length === limit);
+  return all;
+}
+
+// Also used by the background scanner, so both paths apply the same BR-17 rule.
+async function listFallingBehindWarnings(ownerId, now = new Date()) {
+  const [thresholds, plans, dismissals] = await Promise.all([
+    businessRuleService.getRiskThresholds(),
+    listAllActivePlans(ownerId),
+    loadDismissals(ownerId),
+  ]);
+  return scheduleWarnings(plans, thresholds['risk.fallingBehindPercent'], dismissals, now);
+}
+
 // N9: hệ thống tự sinh cảnh báo (không phải sinh viên tự báo cáo) — BR-12/BR-13: mỗi cảnh báo kèm lý
 // do và hành động đề xuất, dựa trên ngưỡng Admin cấu hình ở B14. Cảnh báo không được lưu lại — luôn
 // tính lại "sống" từ goal/plan/mastery hiện tại, trừ những cảnh báo đã bị sinh viên dismiss/snooze.
 async function listWarnings(ownerId, now = new Date()) {
   const thresholds = await businessRuleService.getRiskThresholds();
-  const [{ items: plans }, masteries, dismissals] = await Promise.all([
-    planningService.listForOwner(ownerId, { status: 'active', limit: '100' }),
+  const [plans, masteries, dismissals] = await Promise.all([
+    listAllActivePlans(ownerId),
     listAllMasteries(ownerId),
     loadDismissals(ownerId),
   ]);
@@ -449,4 +474,4 @@ async function dismiss(ownerId, key, action, now = new Date()) {
   );
 }
 
-module.exports = { listWarnings, dismiss, SNOOZE_DAYS };
+module.exports = { listWarnings, listFallingBehindWarnings, dismiss, SNOOZE_DAYS };
