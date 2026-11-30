@@ -20,6 +20,8 @@ const templateItemSchema = new mongoose.Schema(
     // and compute a real read rate; audienceLabel is denormalized at send time for display there.
     broadcastId: { type: mongoose.Schema.Types.ObjectId, default: null },
     audienceLabel: { type: String, default: null },
+    // Stable key for a background risk alert; prevents repeated notifications each scan.
+    riskWarningKey: { type: String, default: null, maxlength: 200 },
   },
   { timestamps: true },
 );
@@ -28,5 +30,9 @@ templateItemSchema.plugin(softDeletePlugin);
 templateItemSchema.plugin(auditPlugin);
 templateItemSchema.index({ owner: 1, createdAt: -1 });
 templateItemSchema.index({ broadcastId: 1 });
+templateItemSchema.index(
+  { owner: 1, riskWarningKey: 1 },
+  { unique: true, partialFilterExpression: { riskWarningKey: { $type: 'string' } } },
+);
 
 module.exports = mongoose.model('NotificationItem', templateItemSchema);

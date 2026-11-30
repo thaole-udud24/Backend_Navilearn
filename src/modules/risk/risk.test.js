@@ -81,6 +81,53 @@ describe('risk.service.listWarnings — N9/BR-13 (system-generated, not student 
     expect(warnings[0].reason).toMatch(/Tiến độ 25% so với kế hoạch 75%/);
   });
 
+  it('detects a late manual plan without chapterTitle and ignores cancelled sessions', async () => {
+    planningService.listForOwner.mockResolvedValue({
+      items: [
+        {
+          _id: 'p1',
+          title: 'Kế hoạch tự tạo',
+          sessions: [
+            session({ startAt: daysAgo(2), status: 'planned' }),
+            session({ startAt: daysAgo(1), status: 'done' }),
+            session({ startAt: daysAgo(1), status: 'cancelled' }),
+          ],
+        },
+      ],
+    });
+    masteryService.listForOwner.mockResolvedValue({ items: [] });
+
+    const warnings = await service.listFallingBehindWarnings('u1', now);
+    expect(warnings).toEqual([
+      expect.objectContaining({
+        key: 'schedule:p1:__plan__',
+        title: 'Kế hoạch tự tạo có nguy cơ trễ tiến độ',
+        reason: expect.stringContaining('Tiến độ 50% so với kế hoạch 100%'),
+      }),
+    ]);
+  });
+
+  it('loads every page of active plans before detecting warnings', async () => {
+    const onTime = Array.from({ length: 100 }, (_, i) => ({ _id: `p${i}`, sessions: [] }));
+    const late = {
+      _id: 'late',
+      title: 'Kế hoạch cuối',
+      sessions: [session({ startAt: daysAgo(1), status: 'planned' })],
+    };
+    planningService.listForOwner
+      .mockResolvedValueOnce({ items: onTime })
+      .mockResolvedValueOnce({ items: [late] });
+    masteryService.listForOwner.mockResolvedValue({ items: [] });
+
+    const warnings = await service.listFallingBehindWarnings('u1', now);
+    expect(warnings).toEqual([expect.objectContaining({ key: 'schedule:late:__plan__' })]);
+    expect(planningService.listForOwner).toHaveBeenNthCalledWith(2, 'u1', {
+      status: 'active',
+      page: 2,
+      limit: 100,
+    });
+  });
+
   it('does not flag a chặng that is on schedule (no completion gap)', async () => {
     planningService.listForOwner.mockResolvedValue({
       items: [
