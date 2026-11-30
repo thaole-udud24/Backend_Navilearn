@@ -17,7 +17,13 @@ const toPublicProposal = (p) => ({
   subject: String(p.studentSubject),
   summary: p.summary,
   status: p.status,
-  nodes: p.nodes.map((n) => ({ ref: n.ref, parentRef: n.parentRef, level: n.level, name: n.name, description: n.description })),
+  nodes: p.nodes.map((n) => ({
+    ref: n.ref,
+    parentRef: n.parentRef,
+    level: n.level,
+    name: n.name,
+    description: n.description,
+  })),
   createdNodeCount: p.createdNodeCount,
   decidedAt: p.decidedAt,
   createdAt: p.createdAt,
@@ -65,7 +71,11 @@ async function createProposal(subjectId, ownerId, { summary = '', nodes }) {
 async function generateProposal(subjectId, ownerId, { hint } = {}) {
   const subject = await getOwnedSubject(subjectId, ownerId);
   if (!env.GEMINI_API_KEY) {
-    throw new ApiError(503, 'Dịch vụ AI chưa được cấu hình nên chưa thể đề xuất cấu trúc', 'AI_NOT_CONFIGURED');
+    throw new ApiError(
+      503,
+      'Dịch vụ AI chưa được cấu hình nên chưa thể đề xuất cấu trúc',
+      'AI_NOT_CONFIGURED',
+    );
   }
   const title = subjectTitle(subject);
   const existing = (await subjectNodes(ownerId, subject._id))
@@ -79,7 +89,7 @@ async function generateProposal(subjectId, ownerId, { hint } = {}) {
     'CHAPTER: <tên chương>\nTOPIC: <tên chủ đề>\nCONCEPT: <tên khái niệm> | <mô tả ngắn 1 câu>\n' +
     `Tối đa 6 chương, mỗi chương tối đa 4 chủ đề, mỗi chủ đề tối đa 4 khái niệm, tổng không quá ${MAX_PROPOSAL_NODES} dòng.`;
 
-  const { answer } = await ai.ask(prompt);
+  const { answer } = await ai.ask(prompt, 'knowledge_proposal');
   const { nodes } = parseProposalText(answer);
   if (nodes.length === 0) {
     throw new ApiError(422, 'AI không trả về cấu trúc hợp lệ, hãy thử lại', 'AI_INVALID_RESPONSE');

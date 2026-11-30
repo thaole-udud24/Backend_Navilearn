@@ -8,6 +8,10 @@ const {
   updateStatusSchema,
   listQuerySchema,
   idParamsSchema,
+  updateCurrentConfigSchema,
+  featureParamsSchema,
+  toggleFeatureSchema,
+  testCurrentConfigSchema,
 } = require('./ai-config.validation');
 const ctrl = require('./ai-config.controller');
 
@@ -16,6 +20,26 @@ const router = express.Router();
 router.use(authenticate);
 router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.post('/', authorize(ROLES.STUDENT), validate(createSchema), ctrl.createCtrl);
+router.get('/current', authorize(ROLES.ADMIN), ctrl.getCurrentConfigCtrl);
+router.patch(
+  '/current',
+  authorize(ROLES.ADMIN),
+  validate(updateCurrentConfigSchema),
+  ctrl.updateCurrentConfigCtrl,
+);
+router.patch(
+  '/current/features/:feature',
+  authorize(ROLES.ADMIN),
+  validate(featureParamsSchema, 'params'),
+  validate(toggleFeatureSchema),
+  ctrl.toggleFeatureCtrl,
+);
+router.post(
+  '/current/test',
+  authorize(ROLES.ADMIN),
+  validate(testCurrentConfigSchema),
+  ctrl.testCurrentConfigCtrl,
+);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.patch(
   '/:id/status',

@@ -96,6 +96,43 @@ describe('submit() (security/correctness)', () => {
     expect(result.masteryBefore).toBe(40);
     expect(result.masteryAfter).toBe(55);
   });
+
+  it('passes the recorded AI-help level to Mastery weighting', async () => {
+    AssessmentItem.findById.mockResolvedValue({ ...baseAttempt(), aiHelpLevel: 2 });
+    AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'practice' });
+
+    await submit('a1', 'owner1', [{ question: 'q1', selectedOptionIndex: 1 }]);
+
+    expect(masteryService.upsertForAttempt).toHaveBeenCalledWith(
+      'owner1',
+      'c1',
+      100,
+      'initial_grading',
+      expect.objectContaining({ aiLevel: 2 }),
+    );
+  });
+
+  it('creates an independent check when AI helped every question', async () => {
+    AssessmentItem.findById.mockResolvedValue({ ...baseAttempt(), aiHelpQuestionIds: ['q1'] });
+    AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'practice' });
+    AssessmentConfigItem.findOne.mockResolvedValue({ _id: 'check-config' });
+    AssessmentItem.create.mockResolvedValue({ _id: 'check-attempt' });
+    QuestionItem.exists.mockResolvedValue(true);
+    QuestionItem.find.mockImplementation((filter) =>
+      filter.concept
+        ? { limit: jest.fn().mockResolvedValue([{ _id: 'q1' }]) }
+        : Promise.resolve([
+            { _id: 'q1', points: 10, type: 'mcq', options: [{ isCorrect: false }, { isCorrect: true }] },
+          ]),
+    );
+
+    const result = await submit('a1', 'owner1', [{ question: 'q1', selectedOptionIndex: 1 }]);
+
+    expect(result.aiHelpRatio).toBe(1);
+    expect(result.verificationRequired).toBe(true);
+    expect(result.verificationAttempt).toBe('check-attempt');
+    expect(masteryService.upsertForAttempt).not.toHaveBeenCalled();
+  });
 });
 
 // N2: Sổ câu sai partial-selection retry — scopes the attempt to exactly the checked rows instead

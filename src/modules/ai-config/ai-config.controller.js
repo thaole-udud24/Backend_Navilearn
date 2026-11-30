@@ -3,6 +3,10 @@ const { ok, created, noContent } = require('../../utils/response');
 const service = require('./ai-config.service');
 const { ROLES } = require('../../shared/roles');
 
+const getCurrentConfigCtrl = asyncHandler(async (_req, res) => {
+  return ok(res, await service.getCurrentConfig());
+});
+
 const createCtrl = asyncHandler(async (req, res) => {
   const item = await service.create(req.user.id, req.body);
   return created(res, item);
@@ -31,4 +35,29 @@ const removeCtrl = asyncHandler(async (req, res) => {
   return noContent(res);
 });
 
-module.exports = { createCtrl, listCtrl, getCtrl, updateStatusCtrl, removeCtrl };
+const updateCurrentConfigCtrl = asyncHandler(async (req, res) => {
+  const config = await service.updateCurrentConfig(req.user.id, req.body, req.ip);
+  return ok(res, config, 'AI configuration updated');
+});
+
+const toggleFeatureCtrl = asyncHandler(async (req, res) => {
+  const config = await service.setFeatureEnabled(req.user.id, req.params.feature, req.body.enabled, req.ip);
+  return ok(res, config, 'AI feature updated');
+});
+
+const testCurrentConfigCtrl = asyncHandler(async (req, res) => {
+  const result = await service.testCurrentConfig(req.user.id, req.body.question, req.ip);
+  return ok(res, result, 'AI configuration test completed');
+});
+
+module.exports = {
+  createCtrl,
+  listCtrl,
+  getCtrl,
+  updateStatusCtrl,
+  removeCtrl,
+  getCurrentConfigCtrl,
+  updateCurrentConfigCtrl,
+  toggleFeatureCtrl,
+  testCurrentConfigCtrl,
+};
