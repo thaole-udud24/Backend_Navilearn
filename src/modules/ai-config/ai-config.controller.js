@@ -36,7 +36,7 @@ const removeCtrl = asyncHandler(async (req, res) => {
 });
 
 const updateCurrentConfigCtrl = asyncHandler(async (req, res) => {
-  const config = await service.updateCurrentConfig(req.user.id, req.body);
+  const config = await service.updateCurrentConfig(req.user.id, req.body, req.ip);
   return ok(res, config, 'AI configuration updated');
 });
 

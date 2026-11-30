@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const cors = require('cors');
 const corsOptions = require('./config/cors');
 const requestContext = require('./middlewares/requestContext');
+const systemEvent = require('./middlewares/systemEvent');
 const notFound = require('./middlewares/notFound');
 const errorHandler = require('./middlewares/errorHandler');
 const routes = require('./routes');
@@ -16,6 +17,7 @@ app.use(helmet());
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '1mb' }));
 app.use(requestContext);
+app.use(systemEvent);
 
 // Uploaded avatars only (documents are private and go through authenticated download endpoints). helmet's default Cross-Origin-Resource-Policy is same-origin, which would block the
 // frontend (another origin) from showing them, so it is relaxed for this static path only.

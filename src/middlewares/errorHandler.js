@@ -7,6 +7,7 @@ const { recordDenied } = require('../shared/deniedAccess');
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, next) {
   if (err instanceof ApiError) {
+    res.locals.systemErrorCode = err.code;
     if (err.status === 403 && req.user) {
       recordDenied(req, err.requiredRoles || [], err.message).catch((recordError) =>
         req.log?.error({ err: recordError }, 'Failed to write denied-access log'),
@@ -21,6 +22,7 @@ function errorHandler(err, req, res, next) {
   }
 
   logger.error({ err }, 'Unhandled error');
+  res.locals.systemErrorCode = 'INTERNAL_ERROR';
   return res.status(500).json({
     success: false,
     message: env.NODE_ENV === 'production' ? 'Internal server error' : err.message,

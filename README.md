@@ -30,6 +30,22 @@ docker compose up --build
 - Thiếu `.env` → container backend vẫn chạy nhưng crash với lỗi `Invalid environment variables: ...` — quay lại bước `cp .env.example .env`.
 - Lệnh có thể là `docker-compose` (bản cũ, gạch ngang) hoặc `docker compose` (bản mới trong Docker Desktop) tuỳ máy.
 
+## Sao lưu dữ liệu quản trị
+
+Các API `/api/v1/data-ops/*` chỉ cho Admin. Để tạo và khôi phục bản sao, đặt
+`BACKUP_ENCRYPTION_KEY` trong `.env` thành 64 ký tự hex (32 byte). Có thể tạo khóa bằng
+`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Giữ khóa này ở nơi
+an toàn: mất khóa sẽ không giải mã được các bản sao cũ. Không commit khóa vào Git.
+
+Bản sao mã hóa gồm MongoDB (dữ liệu và chỉ mục) cùng các tệp trong `STORAGE_UPLOAD_DIR`.
+Tệp bản sao nằm ở `STORAGE_UPLOAD_DIR/backups`; cần sao chép thư mục này và khóa mã hóa sang
+nơi lưu trữ an toàn khác nếu muốn chống mất máy chủ. Khôi phục tạo cơ sở dữ liệu
+`restore_<backupId>` và thư mục `STORAGE_UPLOAD_DIR/restored/<backupId>` để kiểm tra trước;
+API không ghi đè dữ liệu đang phục vụ. Giới hạn kích thước bản sao có thể khôi phục là 100 MB.
+
+Kiểm thử độc lập: `node scripts/check-data-ops-mongo.cjs` tạo MongoDB và thư mục tải lên thử,
+kiểm tra bản sao, khôi phục, rồi dọn dữ liệu thử.
+
 ## Script
 
 | Script | Việc |
