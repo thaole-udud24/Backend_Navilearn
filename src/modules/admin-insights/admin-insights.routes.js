@@ -11,6 +11,9 @@ const {
   exportQuerySchema,
 } = require('./admin-insights.validation');
 const ctrl = require('./admin-insights.controller');
+const { dashboardOverview } = require('./dashboard-overview.service');
+const { ok } = require('../../utils/response');
+const asyncHandler = require('../../utils/asyncHandler');
 
 // Cross-student report dashboard (B7 "Báo cáo") — admin only, read-only aggregates over existing
 // collections (mastery, assessment, wrong-item, knowledge). No model of its own.
@@ -28,6 +31,8 @@ const activeUsersQuery = z.object({
   unit: z.enum(['day', 'week', 'month']).optional(),
 });
 router.get('/active-users', validate(activeUsersQuery, 'query'), ctrl.activeUsersCtrl);
+router.get('/overview', validate(activeUsersQuery, 'query'), asyncHandler(async (req, res) =>
+  ok(res, await dashboardOverview(Number(req.query.days ?? 30)))));
 router.get('/top-missed-questions', validate(topMissedQuerySchema, 'query'), ctrl.topMissedCtrl);
 
 module.exports = router;
