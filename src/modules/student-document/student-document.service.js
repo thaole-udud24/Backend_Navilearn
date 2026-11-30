@@ -1,4 +1,3 @@
-const fs = require('fs');
 const path = require('path');
 const ApiError = require('../../utils/ApiError');
 const env = require('../../config/env');
@@ -7,6 +6,22 @@ const { STUDENT_DOCUMENT_MAX_PER_OWNER } = require('../../config/limits');
 const StudentDocumentItem = require('./student-document.model');
 const Concept = require('../knowledge/knowledge.model');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+const { extractDocumentText } = require('./student-document.extract');
+
+const CHUNK_LENGTH = 1200;
+
+function splitText(text) {
+  const chunks = [];
+  let remaining = text;
+  while (remaining.length > CHUNK_LENGTH) {
+    const boundary = remaining.lastIndexOf(' ', CHUNK_LENGTH);
+    const end = boundary > 0 ? boundary : CHUNK_LENGTH;
+    chunks.push(remaining.slice(0, end));
+    remaining = remaining.slice(end).trimStart();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
 
 async function list(ownerId, query, requester) {
   const { page, limit, skip } = parsePagination(query);
@@ -16,6 +31,12 @@ async function list(ownerId, query, requester) {
     status: 'active',
     ...(query.documentRole ? { documentRole: query.documentRole } : {}),
   };
+  if (query.contentSearch) {
+    const terms = query.contentSearch.match(/[\p{L}\p{N}]+/gu);
+    if (!terms) return { items: [], meta: buildMeta(page, limit, 0) };
+    filter.processingStatus = 'READY';
+    filter.$text = { $search: terms.join(' ') };
+  }
   if (query.concept && subjectIds) {
     filter.concept = subjectIds.some((id) => String(id) === String(query.concept)) ? query.concept : null;
   } else if (query.concept) {
@@ -96,6 +117,7 @@ async function replaceVersion(id, requesterId, file) {
         sizeBytes: file.size,
         uploadedAt: new Date(),
         processingStatus: 'UPLOADED',
+        textChunks: [],
         extractedSummary: '',
         suggestedConcepts: [],
         detectedTopics: [],
@@ -117,21 +139,12 @@ async function remove(id, requesterId) {
   await item.save();
 }
 
-function extractReadableText(buffer) {
-  if (!buffer || buffer.length === 0) return '';
-  const raw = buffer.toString('utf8');
-  // Extract readable Unicode words & sentences (handles plain text, UTF-8 PDF text streams, XML text).
-  const cleaned = raw
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[^\p{L}\p{N}\s.,;:!?()/-]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned;
-}
-
 // v2.1 §4.5: Phân tích tài liệu (doc_analysis) — trích xuất từ khóa/chủ đề và gợi ý ánh xạ Concept.
-async function analyzeDocument(id, requesterId) {
+async function analyzeDocument(id, requesterId, expectedFileUrl) {
   const item = await getOwned(id, requesterId);
+  if (item.status === 'removed' || (expectedFileUrl && item.fileUrl !== expectedFileUrl)) {
+    throw ApiError.conflict('Phiên bản tài liệu đã thay đổi.');
+  }
   // A concurrent replacement must never receive results calculated from the old file.
   item.$where = { fileUrl: item.fileUrl, status: 'active' };
   item.processingStatus = 'EXTRACTING';
@@ -140,17 +153,18 @@ async function analyzeDocument(id, requesterId) {
   try {
     const filename = path.basename(item.fileUrl || '');
     const fullPath = path.resolve(env.STORAGE_UPLOAD_DIR, 'student-documents', filename);
-    if (filename && fs.existsSync(fullPath)) {
-      const buf = await fs.promises.readFile(fullPath);
-      extracted = extractReadableText(buf);
-    }
+    if (filename) extracted = await extractDocumentText(fullPath);
   } catch {
-    // fallback to metadata below if file is missing on disk
+    // Missing, malformed, or password-protected files have no searchable text.
   }
 
   const combinedText = `${item.title || ''} ${item.description || ''} ${(item.tags || []).join(' ')} ${extracted}`.trim();
-  if (!combinedText || combinedText.length < 3) {
+  if (!extracted) {
     item.processingStatus = 'FAILED_NO_TEXT';
+    item.textChunks = [];
+    item.extractedSummary = '';
+    item.detectedTopics = [];
+    item.suggestedConcepts = [];
     item.analyzedAt = new Date();
     await item.save();
     return item;
@@ -166,9 +180,8 @@ async function analyzeDocument(id, requesterId) {
   const topics = [...new Set([...(item.tags || []), ...matched.map((m) => m.name)])].slice(0, 12);
   item.suggestedConcepts = matched.slice(0, 10).map((m) => m._id);
   item.detectedTopics = topics;
-  item.extractedSummary = extracted
-    ? extracted.slice(0, 400)
-    : `Tài liệu "${item.title}" (${item.documentRole}) — ${topics.length} chủ đề nhận diện.`;
+  item.extractedSummary = extracted.slice(0, 400);
+  item.textChunks = splitText(extracted);
   item.processingStatus = 'READY';
   item.analyzedAt = new Date();
   item.updatedBy = requesterId;

@@ -4,6 +4,16 @@ const { ok, created, noContent } = require('../../utils/response');
 const service = require('./student-document.service');
 const fs = require('fs');
 
+async function analyzeSavedFile(req, item) {
+  // The upload is already saved. Keep it available for manual retry if processing fails.
+  try {
+    return (await service.analyzeDocument(String(item._id), req.user.id, item.fileUrl)) ?? item;
+  } catch (error) {
+    req.log?.warn({ err: error, documentId: item._id }, 'Could not analyze uploaded document');
+    return item;
+  }
+}
+
 const listCtrl = asyncHandler(async (req, res) => {
   const { items, meta } = await service.list(req.user.id, req.query, req.user);
   return ok(res, items, 'OK', meta);
@@ -17,7 +27,7 @@ const getCtrl = asyncHandler(async (req, res) => {
 const createCtrl = asyncHandler(async (req, res) => {
   if (!req.file) throw ApiError.badRequest('Thiếu tệp tải lên', 'FILE_REQUIRED');
   const item = await service.create(req.user.id, req.body, req.file);
-  return created(res, item, 'Đã tải lên tài liệu');
+  return created(res, await analyzeSavedFile(req, item), 'Đã tải lên tài liệu');
 });
 
 const updateCtrl = asyncHandler(async (req, res) => {
@@ -46,7 +56,7 @@ const replaceVersionCtrl = asyncHandler(async (req, res) => {
     });
     throw error;
   }
-  return ok(res, item);
+  return ok(res, await analyzeSavedFile(req, item));
 });
 
 module.exports = { listCtrl, getCtrl, createCtrl, updateCtrl, removeCtrl, analyzeCtrl, replaceVersionCtrl };

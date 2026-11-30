@@ -26,8 +26,11 @@
     "morgan": "1.10.0",
     "multer": "1.4.5-lts.1",
     "nodemailer": "6.9.14",
+    "pdf-parse": "2.4.5",
     "pino": "9.3.2",
     "pino-http": "10.2.0",
+    "saxes": "6.0.0",
+    "yauzl": "3.4.0",
     "zod": "3.23.8"
   },
   "devDependencies": {

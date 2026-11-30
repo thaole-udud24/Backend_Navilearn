@@ -41,6 +41,7 @@ const listQuerySchema = z.object({
   documentRole: z.enum(DOCUMENT_ROLES).optional(),
   concept: objectId.optional(),
   subjectId: objectId.optional(),
+  contentSearch: z.string().trim().min(1).max(200).optional(),
 });
 
 const idParamsSchema = z.object({ id: objectId });
