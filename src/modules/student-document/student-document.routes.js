@@ -19,6 +19,7 @@ router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.post('/', uploadDocument, validate(createSchema), ctrl.createCtrl);
 router.post('/:id/analyze', validate(idParamsSchema, 'params'), ctrl.analyzeCtrl);
+router.post('/:id/versions', validate(idParamsSchema, 'params'), uploadDocument, ctrl.replaceVersionCtrl);
 router.patch('/:id', validate(idParamsSchema, 'params'), validate(updateSchema), ctrl.updateCtrl);
 router.delete('/:id', validate(idParamsSchema, 'params'), ctrl.removeCtrl);
 

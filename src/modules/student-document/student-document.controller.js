@@ -2,6 +2,7 @@ const ApiError = require('../../utils/ApiError');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./student-document.service');
+const fs = require('fs');
 
 const listCtrl = asyncHandler(async (req, res) => {
   const { items, meta } = await service.list(req.user.id, req.query, req.user);
@@ -34,4 +35,18 @@ const analyzeCtrl = asyncHandler(async (req, res) => {
   return ok(res, item, 'Đã phân tích tài liệu');
 });
 
-module.exports = { listCtrl, getCtrl, createCtrl, updateCtrl, removeCtrl, analyzeCtrl };
+const replaceVersionCtrl = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Thiếu tệp tải lên', 'FILE_REQUIRED');
+  let item;
+  try {
+    item = await service.replaceVersion(req.params.id, req.user.id, req.file);
+  } catch (error) {
+    await fs.promises.unlink(req.file.path).catch((cleanupError) => {
+      req.log?.warn({ err: cleanupError }, 'Could not clean up rejected replacement');
+    });
+    throw error;
+  }
+  return ok(res, item);
+});
+
+module.exports = { listCtrl, getCtrl, createCtrl, updateCtrl, removeCtrl, analyzeCtrl, replaceVersionCtrl };

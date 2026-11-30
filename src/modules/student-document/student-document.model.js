@@ -7,6 +7,14 @@ const auditPlugin = require('../../plugins/audit.plugin');
 const DOCUMENT_ROLES = ['SYLLABUS', 'TEXTBOOK', 'SLIDES', 'PAST_EXAM', 'EXERCISES', 'SUPPLEMENT', 'ANSWER_KEY'];
 const PROCESSING_STATUSES = ['UPLOADED', 'EXTRACTING', 'READY', 'FAILED_NO_TEXT'];
 
+const versionSchema = new mongoose.Schema({
+  originalName: String,
+  sizeBytes: Number,
+  fileUrl: String,
+  uploadedAt: Date,
+  processingStatus: { type: String, enum: PROCESSING_STATUSES },
+}, { _id: false });
+
 const studentDocumentSchema = new mongoose.Schema(
   {
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -16,6 +24,8 @@ const studentDocumentSchema = new mongoose.Schema(
     originalName: { type: String, required: true },
     mimeType: { type: String, required: true },
     sizeBytes: { type: Number, required: true },
+    uploadedAt: { type: Date, default: null },
+    versions: { type: [versionSchema], default: [] },
     description: { type: String, trim: true, maxlength: 500, default: '' },
     tags: { type: [String], default: [] },
     status: { type: String, enum: ['active', 'removed'], default: 'active' },
