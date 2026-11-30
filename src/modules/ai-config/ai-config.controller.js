@@ -45,6 +45,11 @@ const toggleFeatureCtrl = asyncHandler(async (req, res) => {
   return ok(res, config, 'AI feature updated');
 });
 
+const testCurrentConfigCtrl = asyncHandler(async (req, res) => {
+  const result = await service.testCurrentConfig(req.user.id, req.body.question, req.ip);
+  return ok(res, result, 'AI configuration test completed');
+});
+
 module.exports = {
   createCtrl,
   listCtrl,
@@ -54,4 +59,5 @@ module.exports = {
   getCurrentConfigCtrl,
   updateCurrentConfigCtrl,
   toggleFeatureCtrl,
+  testCurrentConfigCtrl,
 };

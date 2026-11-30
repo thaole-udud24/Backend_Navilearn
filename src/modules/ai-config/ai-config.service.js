@@ -96,6 +96,33 @@ async function setFeatureEnabled(adminId, feature, enabled, ip = '') {
   return getCurrentConfig();
 }
 
+async function testCurrentConfig(adminId, question, ip = '') {
+  // Delay the import: integrations/ai already imports this service for the active settings.
+  const ai = require('../../integrations/ai');
+  try {
+    const result = await ai.testPrompt(question);
+    await audit.record({
+      actorId: adminId,
+      action: 'ai.config.test',
+      targetType: 'ai_config',
+      targetId: 'current',
+      meta: { success: true, model: result.model, promptChars: question.length, latencyMs: result.latencyMs },
+      ip,
+    });
+    return result;
+  } catch (err) {
+    await audit.record({
+      actorId: adminId,
+      action: 'ai.config.test',
+      targetType: 'ai_config',
+      targetId: 'current',
+      meta: { success: false, code: err.code ?? 'AI_CONFIG_TEST_FAILED', promptChars: question.length },
+      ip,
+    });
+    throw err;
+  }
+}
+
 async function updateCurrentConfig(adminId, input) {
   const current = await getCurrentConfig();
 
@@ -132,4 +159,5 @@ module.exports = {
   getCurrentConfig,
   updateCurrentConfig,
   setFeatureEnabled,
+  testCurrentConfig,
 };

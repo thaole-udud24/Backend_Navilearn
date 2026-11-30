@@ -19,6 +19,7 @@ const listQuerySchema = z.object({
 const idParamsSchema = z.object({ id: z.string().min(1) });
 const featureParamsSchema = z.object({ feature: z.enum(FEATURE_KEYS) }).strict();
 const toggleFeatureSchema = z.object({ enabled: z.boolean() }).strict();
+const testCurrentConfigSchema = z.object({ question: z.string().trim().min(1).max(2000) }).strict();
 
 const updateCurrentConfigSchema = z
   .object({
@@ -53,5 +54,6 @@ module.exports = {
   idParamsSchema,
   featureParamsSchema,
   toggleFeatureSchema,
+  testCurrentConfigSchema,
   updateCurrentConfigSchema,
 };
