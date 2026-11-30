@@ -1,3 +1,7 @@
+jest.mock('../../config/env', () => ({
+  ...jest.requireActual('../../config/env'),
+  GEMINI_API_KEY: 'test-key',
+}));
 jest.mock('../../modules/ai-config/ai-config.service', () => ({ getCurrentConfig: jest.fn() }));
 jest.mock('@google/generative-ai', () => ({ GoogleGenerativeAI: jest.fn() }));
 
