@@ -11,6 +11,7 @@ const proposalNodeSchema = new mongoose.Schema(
     level: { type: String, enum: LEVEL_ORDER, required: true },
     name: { type: String, required: true, maxlength: 200 },
     description: { type: String, default: '', maxlength: 2000 },
+    prerequisiteRefs: { type: [String], default: undefined },
   },
   { _id: false },
 );
@@ -23,6 +24,8 @@ const proposalSchema = new mongoose.Schema(
     nodes: { type: [proposalNodeSchema], default: [] },
     status: { type: String, enum: ['pending', 'confirmed', 'rejected'], default: 'pending' },
     decidedAt: { type: Date, default: null },
+    sourceDocument: { type: mongoose.Schema.Types.ObjectId, ref: 'StudentDocumentItem' },
+    sourceFile: String,
     createdNodeCount: { type: Number, default: 0 },
   },
   { timestamps: true },
@@ -30,5 +33,9 @@ const proposalSchema = new mongoose.Schema(
 
 proposalSchema.plugin(auditPlugin);
 proposalSchema.index({ owner: 1, studentSubject: 1, createdAt: -1 });
+proposalSchema.index(
+  { sourceDocument: 1, sourceFile: 1 },
+  { unique: true, partialFilterExpression: { sourceFile: { $type: 'string' } } },
+);
 
 module.exports = mongoose.model('KnowledgeProposal', proposalSchema);

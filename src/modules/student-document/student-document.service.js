@@ -101,6 +101,7 @@ async function replaceVersion(id, requesterId, file) {
   const replaced = await StudentDocumentItem.findOneAndUpdate(
     { _id: id, owner: requesterId, status: 'active', fileUrl: item.fileUrl, updatedAt: item.updatedAt },
     {
+      $unset: { documentAi: 1 },
       $push: {
         versions: {
           originalName: item.originalName,

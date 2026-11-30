@@ -3,7 +3,8 @@ const env = require('../../config/env');
 const ai = require('../../integrations/ai');
 const Proposal = require('./knowledge.proposal.model');
 const PersonalConcept = require('./knowledge.personal.model');
-const { LEVELS, MAX_PROPOSAL_NODES, parseProposalText } = require('./knowledge.helpers');
+const StudentDocument = require('../student-document/student-document.model');
+const { LEVELS, MAX_PROPOSAL_NODES, parseProposalText, findPrerequisiteCycle } = require('./knowledge.helpers');
 const {
   getOwnedSubject,
   subjectTitle,
@@ -23,6 +24,7 @@ const toPublicProposal = (p) => ({
     level: n.level,
     name: n.name,
     description: n.description,
+    ...(n.prerequisiteRefs?.length ? { prerequisiteRefs: n.prerequisiteRefs } : {}),
   })),
   createdNodeCount: p.createdNodeCount,
   decidedAt: p.decidedAt,
@@ -48,7 +50,14 @@ async function listProposals(subjectId, ownerId, { status } = {}) {
   const filter = { owner: ownerId, studentSubject: subject._id };
   if (status) filter.status = status;
   const proposals = await Proposal.find(filter).sort({ createdAt: -1 }).limit(50);
-  return proposals.map(toPublicProposal);
+  const sourceIds = proposals.filter((item) => item.status === 'pending' && item.sourceDocument)
+    .map((item) => item.sourceDocument);
+  const documents = sourceIds.length
+    ? await StudentDocument.find({ _id: { $in: sourceIds }, owner: ownerId, status: 'active' }).select('fileUrl').lean()
+    : [];
+  const fileUrls = new Map(documents.map((doc) => [String(doc._id), doc.fileUrl]));
+  return proposals.filter((item) => item.status !== 'pending' || !item.sourceDocument ||
+    fileUrls.get(String(item.sourceDocument)) === item.sourceFile).map(toPublicProposal);
 }
 
 /** Stores a proposal. Also the entry point for the AIA pipeline once it reads uploaded documents. */
@@ -104,6 +113,9 @@ async function generateProposal(subjectId, ownerId, { hint } = {}) {
 async function confirmProposal(proposalId, ownerId) {
   const proposal = await getOwnedProposal(proposalId, ownerId);
   assertPending(proposal);
+  if (proposal.sourceDocument && !(await StudentDocument.exists({
+    _id: proposal.sourceDocument, owner: ownerId, status: 'active', fileUrl: proposal.sourceFile,
+  }))) throw ApiError.conflict('Phiên bản tài liệu của đề xuất đã thay đổi');
   const subject = await getOwnedSubject(proposal.studentSubject, ownerId);
   await assertRoom(ownerId, subject._id, proposal.nodes.length);
 
@@ -138,6 +150,28 @@ async function confirmProposal(proposalId, ownerId) {
     byRef.set(item.ref, node);
     index.set(key, node);
     created += 1;
+  }
+
+  if (proposal.nodes.some((item) => item.prerequisiteRefs?.length)) {
+    const allNodes = (await subjectNodes(ownerId, subject._id)).filter((node) => node.status === 'active');
+    const graph = new Map(allNodes.map((node) => [String(node._id), node.prerequisites.map(String)]));
+    for (const item of proposal.nodes) {
+      const target = byRef.get(item.ref);
+      if (!target || !item.prerequisiteRefs?.length) continue;
+      const id = String(target._id);
+      const previous = graph.get(id) ?? [];
+      const additions = item.prerequisiteRefs.map((ref) => byRef.get(ref)).filter((node) =>
+        node?.level === LEVELS.CONCEPT && String(node._id) !== id).map((node) => String(node._id));
+      const prerequisites = [...new Set([...previous, ...additions])];
+      graph.set(id, prerequisites);
+      if (findPrerequisiteCycle(graph).length) {
+        graph.set(id, previous);
+        continue;
+      }
+      if (prerequisites.length > previous.length) {
+        await PersonalConcept.updateOne({ _id: id, owner: ownerId, studentSubject: subject._id }, { $set: { prerequisites } });
+      }
+    }
   }
 
   proposal.status = 'confirmed';

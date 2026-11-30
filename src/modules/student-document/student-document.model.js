@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const softDeletePlugin = require('../../plugins/softDelete.plugin');
 const auditPlugin = require('../../plugins/audit.plugin');
+const documentAi = require('./document-ai.fields');
 
 // Tài liệu ôn thi cá nhân (PDF/DOCX) a student uploads for themselves — built on the asset
 // module's proven upload/storage pattern, but owner-scoped instead of admin-shared.
@@ -39,6 +40,7 @@ const studentDocumentSchema = new mongoose.Schema(
     detectedTopics: { type: [String], default: [] },
     suggestedConcepts: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Concept' }], default: [] },
     analyzedAt: { type: Date, default: null },
+    documentAi,
   },
   { timestamps: true },
 );
