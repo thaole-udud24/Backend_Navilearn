@@ -700,6 +700,29 @@ describe('planning sessions (PLN-02)', () => {
   describe('goal lifecycle (pause / resume / close / archive)', () => {
     const PlanningGoal = require('./planning.goal.model');
 
+    it('soft-deletes a legacy goal without saving its old 0–100 target score', async () => {
+      const softDelete = jest.fn().mockRejectedValue(new Error('Legacy score exceeds max'));
+      PlanningGoal.findById.mockResolvedValue({ _id: 'g1', owner: 'u1', targetScore: 100, softDelete });
+      PlanningGoal.updateOne.mockResolvedValue({ matchedCount: 1 });
+
+      await service.removeGoal('g1', { id: 'u1' });
+
+      expect(softDelete).not.toHaveBeenCalled();
+      expect(PlanningGoal.updateOne).toHaveBeenCalledWith(
+        { _id: 'g1', owner: 'u1', deletedAt: null },
+        { $set: { deletedAt: expect.any(Date) } },
+        { runValidators: true },
+      );
+    });
+
+    it('rejects deleting another student’s goal without writing to the database', async () => {
+      PlanningGoal.updateOne.mockClear();
+      PlanningGoal.findById.mockResolvedValue({ _id: 'g1', owner: 'u2' });
+
+      await expect(service.removeGoal('g1', { id: 'u1' })).rejects.toMatchObject({ status: 403 });
+      expect(PlanningGoal.updateOne).not.toHaveBeenCalled();
+    });
+
     it('pauses an active goal and resumes a paused goal', async () => {
       const goal = { _id: 'g1', owner: 'u1', status: 'active', save: jest.fn() };
       PlanningGoal.findById.mockResolvedValue(goal);
