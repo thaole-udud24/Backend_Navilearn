@@ -36,6 +36,28 @@ describe('student-document service', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  it('preserves upload history and clears analysis when replacing the file', async () => {
+    const createdAt = new Date('2026-01-01T00:00:00Z');
+    const fileUrl = '/uploads/student-documents/old.pdf';
+    StudentDocumentItem.findById.mockResolvedValue({
+      owner: 'student1', fileUrl, originalName: 'old.pdf', createdAt, updatedAt: createdAt, processingStatus: 'READY',
+    });
+    StudentDocumentItem.findOneAndUpdate.mockResolvedValue({ _id: 'd1' });
+    await service.replaceVersion('d1', 'student1', {
+      filename: 'new.pdf', originalname: 'new.pdf', mimetype: 'application/pdf', size: 42,
+    });
+    expect(StudentDocumentItem.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'd1', owner: 'student1', status: 'active', fileUrl, updatedAt: createdAt },
+      expect.objectContaining({
+        $push: { versions: expect.objectContaining({ fileUrl, uploadedAt: createdAt, processingStatus: 'READY' }) },
+        $set: expect.objectContaining({
+          fileUrl: '/uploads/student-documents/new.pdf', processingStatus: 'UPLOADED', extractedSummary: '',
+        }),
+      }),
+      expect.any(Object),
+    );
+  });
+
   it('create stores the uploaded file metadata', async () => {
     StudentDocumentItem.countDocuments.mockResolvedValue(0);
     StudentDocumentItem.create.mockResolvedValue({ _id: 'd1' });

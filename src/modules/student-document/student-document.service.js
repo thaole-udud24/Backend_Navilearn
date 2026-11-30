@@ -75,6 +75,40 @@ async function update(id, requesterId, data) {
   return item;
 }
 
+async function replaceVersion(id, requesterId, file) {
+  const item = await getOwned(id, requesterId);
+  const replaced = await StudentDocumentItem.findOneAndUpdate(
+    { _id: id, owner: requesterId, status: 'active', fileUrl: item.fileUrl, updatedAt: item.updatedAt },
+    {
+      $push: {
+        versions: {
+          originalName: item.originalName,
+          sizeBytes: item.sizeBytes,
+          fileUrl: item.fileUrl,
+          uploadedAt: item.uploadedAt ?? item.createdAt,
+          processingStatus: item.processingStatus,
+        },
+      },
+      $set: {
+        originalName: file.originalname,
+        fileUrl: `/uploads/student-documents/${file.filename}`,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+        uploadedAt: new Date(),
+        processingStatus: 'UPLOADED',
+        extractedSummary: '',
+        suggestedConcepts: [],
+        detectedTopics: [],
+        analyzedAt: null,
+        updatedBy: requesterId,
+      },
+    },
+    { new: true, runValidators: true },
+  );
+  if (!replaced) throw ApiError.conflict('Tài liệu đã thay đổi. Hãy tải lại danh sách và thử lại.');
+  return replaced;
+}
+
 // Soft-remove keeps the row (and file on disk) — matches asset.service.remove's convention.
 async function remove(id, requesterId) {
   const item = await getOwned(id, requesterId);
@@ -98,6 +132,8 @@ function extractReadableText(buffer) {
 // v2.1 §4.5: Phân tích tài liệu (doc_analysis) — trích xuất từ khóa/chủ đề và gợi ý ánh xạ Concept.
 async function analyzeDocument(id, requesterId) {
   const item = await getOwned(id, requesterId);
+  // A concurrent replacement must never receive results calculated from the old file.
+  item.$where = { fileUrl: item.fileUrl, status: 'active' };
   item.processingStatus = 'EXTRACTING';
 
   let extracted = '';
@@ -142,4 +178,4 @@ async function analyzeDocument(id, requesterId) {
     .populate('suggestedConcepts', 'name');
 }
 
-module.exports = { list, getOwned, create, update, remove, analyzeDocument };
+module.exports = { list, getOwned, create, update, remove, analyzeDocument, replaceVersion };
