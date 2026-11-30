@@ -34,6 +34,7 @@ const studentDocumentSchema = new mongoose.Schema(
     concept: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept', default: null },
     // v2.1 §4.5 doc_analysis metadata
     processingStatus: { type: String, enum: PROCESSING_STATUSES, default: 'UPLOADED' },
+    textChunks: { type: [String], select: false, default: [] },
     extractedSummary: { type: String, trim: true, maxlength: 2000, default: '' },
     detectedTopics: { type: [String], default: [] },
     suggestedConcepts: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Concept' }], default: [] },
@@ -45,6 +46,7 @@ const studentDocumentSchema = new mongoose.Schema(
 studentDocumentSchema.plugin(softDeletePlugin);
 studentDocumentSchema.plugin(auditPlugin);
 studentDocumentSchema.index({ owner: 1, status: 1, createdAt: -1 });
+studentDocumentSchema.index({ owner: 1, textChunks: 'text' }, { default_language: 'none' });
 
 module.exports = mongoose.model('StudentDocumentItem', studentDocumentSchema);
 module.exports.DOCUMENT_ROLES = DOCUMENT_ROLES;

@@ -1,5 +1,31 @@
 jest.mock('./student-document.model');
 jest.mock('../knowledge/knowledge.model');
+jest.mock('./student-document.extract');
+
+describe('replacement processing', () => {
+  const service = require('./student-document.service');
+  const { replaceVersionCtrl } = require('./student-document.controller');
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['READY', 'UPLOADED'])('returns %s after the replacement is saved', async (processingStatus) => {
+    const req = { params: { id: 'd1' }, user: { id: 'student1' }, file: { filename: 'new.pdf' } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+    const saved = { _id: 'd1', fileUrl: '/uploads/student-documents/new.pdf', processingStatus: 'UPLOADED' };
+    const replace = jest.spyOn(service, 'replaceVersion').mockResolvedValue(saved);
+    const analyze = jest.spyOn(service, 'analyzeDocument');
+    if (processingStatus === 'READY') analyze.mockResolvedValue({ ...saved, processingStatus });
+    else analyze.mockRejectedValue(new Error('Processing failed'));
+
+    await replaceVersionCtrl(req, res, next);
+
+    expect(replace).toHaveBeenCalledWith('d1', 'student1', req.file);
+    expect(analyze).toHaveBeenCalledWith('d1', 'student1', saved.fileUrl);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { ...saved, processingStatus } }));
+    expect(next).not.toHaveBeenCalled();
+  });
+});
 
 describe('student-document validation', () => {
   const { createSchema } = require('./student-document.validation');
@@ -35,6 +61,18 @@ describe('student-document service', () => {
   const service = require('./student-document.service');
 
   beforeEach(() => jest.clearAllMocks());
+
+  it('skips automatic analysis if a newer file has already replaced the target version', async () => {
+    StudentDocumentItem.findById.mockResolvedValue({
+      owner: 'student1',
+      fileUrl: '/uploads/student-documents/current.pdf',
+      status: 'active',
+    });
+
+    await expect(
+      service.analyzeDocument('d1', 'student1', '/uploads/student-documents/previous.pdf'),
+    ).rejects.toMatchObject({ status: 409 });
+  });
 
   it('preserves upload history and clears analysis when replacing the file', async () => {
     const createdAt = new Date('2026-01-01T00:00:00Z');
@@ -143,6 +181,8 @@ describe('student-document service', () => {
 
   it('analyzeDocument matches active concepts and sets processingStatus READY', async () => {
     const Concept = require('../knowledge/knowledge.model');
+    const { extractDocumentText } = require('./student-document.extract');
+    extractDocumentText.mockResolvedValueOnce('Vật chất và ý thức: nội dung được trích xuất.');
     const doc = {
       _id: 'd1',
       owner: 'student1',
@@ -170,8 +210,41 @@ describe('student-document service', () => {
 
     await service.analyzeDocument('d1', 'student1');
     expect(doc.processingStatus).toBe('READY');
+    expect(doc.textChunks).toEqual(['Vật chất và ý thức: nội dung được trích xuất.']);
     expect(doc.suggestedConcepts).toEqual(['c1']);
     expect(doc.detectedTopics).toContain('Vật chất');
     expect(doc.save).toHaveBeenCalled();
+  });
+
+  it('does not index metadata as document text when extraction fails', async () => {
+    const { extractDocumentText } = require('./student-document.extract');
+    extractDocumentText.mockRejectedValueOnce(new Error('Invalid PDF'));
+    const doc = {
+      owner: 'student1',
+      title: 'A document with a title',
+      fileUrl: '/uploads/student-documents/missing.pdf',
+      textChunks: ['stale content'],
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    StudentDocumentItem.findById.mockResolvedValueOnce(doc);
+    const result = await service.analyzeDocument('d1', 'student1');
+    expect(result).toMatchObject({ processingStatus: 'FAILED_NO_TEXT', textChunks: [], extractedSummary: '' });
+  });
+
+  it('searches indexed text only within active documents owned by the requester', async () => {
+    StudentDocumentItem.find.mockReturnValue({
+      sort: () => ({ skip: () => ({ limit: () => ({ populate: async () => [] }) }) }),
+    });
+    StudentDocumentItem.countDocuments.mockResolvedValue(0);
+
+    await service.list('student1', { contentSearch: '"đại số" -ma trận' });
+    const filter = {
+      owner: 'student1',
+      status: 'active',
+      processingStatus: 'READY',
+      $text: { $search: 'đại số ma trận' },
+    };
+    expect(StudentDocumentItem.find).toHaveBeenCalledWith(filter);
+    expect(StudentDocumentItem.countDocuments).toHaveBeenCalledWith(filter);
   });
 });
