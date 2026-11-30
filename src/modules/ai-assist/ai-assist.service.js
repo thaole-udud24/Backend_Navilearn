@@ -74,7 +74,7 @@ async function generateDraft(ownerId, { concept: conceptId, difficulty = 'medium
   if (kind === 'practice_question') {
     await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, conceptId);
   }
-  const { answer } = await ai.ask(prompt);
+  const { answer } = await ai.ask(prompt, kind);
   const { valid, text, options } = validateGeneratedQuestionShape(answer);
 
   const log = await AiAssistItem.create({
@@ -124,7 +124,14 @@ async function gradeEssay(ownerId, { conceptId, referenceAnswer, studentText }) 
         .join('\n')}`
     : '';
   const prompt = `Grade this student answer against the reference answer and give short feedback.\nReference: ${referenceAnswer}\nStudent: ${studentText}${rubricText}`;
-  const { answer: feedback } = await ai.ask(prompt);
+  let feedback;
+  try {
+    ({ answer: feedback } = await ai.ask(prompt, 'grade_essay'));
+  } catch (err) {
+    // Keep deterministic essay scoring available when only AI feedback is disabled.
+    if (err.code !== 'AI_FEATURE_DISABLED') throw err;
+    return { scorePercent, feedback: '', rubricApplied: Boolean(rubric) };
+  }
 
   await AiAssistItem.create({
     owner: ownerId,
@@ -142,7 +149,7 @@ async function essayFeedback(ownerId, { conceptId, questionText, answerText, ass
   await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, conceptId);
   const personalization = await buildPersonalizationContext(ownerId, conceptId);
   const prompt = `Give short, constructive feedback on this essay answer.\nQuestion: ${questionText}\nAnswer: ${answerText}\n${personalization}`;
-  const { answer: feedback } = await ai.ask(prompt);
+  const { answer: feedback } = await ai.ask(prompt, 'essay_feedback');
   await AiAssistItem.create({
     owner: ownerId,
     concept: conceptId ?? null,
@@ -172,7 +179,7 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
     const config = await AssessmentConfigItem.findById(attempt.assessmentConfig);
     const allowedIds = attempt.questionsOverride.length
       ? attempt.questionsOverride
-      : config?.questions ?? [];
+      : (config?.questions ?? []);
 
     if (!allowedIds.some((id) => String(id) === questionId)) {
       throw ApiError.badRequest('Câu hỏi không thuộc lượt làm bài', 'INVALID_QUESTION');
@@ -191,7 +198,7 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
     ? `Source material: "${concept.name}" — ${concept.description || '(no description)'}`
     : '';
   const prompt = `Answer the student's question using the source material when relevant, and say what you used.\nQuestion: ${question}\n${groundingText}\n${personalization}`;
-  const { answer } = await ai.ask(prompt);
+  const { answer } = await ai.ask(prompt, 'qa');
 
   const sources = concept ? [{ concept: concept.id, label: concept.name }] : [];
   await AiAssistItem.create({
@@ -231,7 +238,7 @@ async function explainWrong(ownerId, { assessmentItemId, question: questionId })
   const studentAnswer =
     answer.essayText || (question.options?.[answer.selectedOptionIndex]?.text ?? '(no answer)');
   const prompt = `Explain why this answer is wrong and guide the student to the right idea, with a source reference.\nQuestion: ${question.text}\nStudent answer: ${studentAnswer}\nReference answer: ${question.referenceAnswer || question.options?.find((o) => o.isCorrect)?.text || ''}\n${personalization}`;
-  const { answer: explanation } = await ai.ask(prompt);
+  const { answer: explanation } = await ai.ask(prompt, 'explain_wrong');
 
   await AiAssistItem.create({
     owner: ownerId,
@@ -257,7 +264,7 @@ async function generateConceptDraft(ownerId, { topic }) {
     'NAME: <tên khái niệm, ngắn gọn>\n' +
     'DESCRIPTION: <mô tả ngắn 1-2 câu>';
 
-  const { answer } = await ai.ask(prompt);
+  const { answer } = await ai.ask(prompt, 'generate_concept');
   const lines = String(answer || '')
     .split('\n')
     .map((l) => l.trim());
@@ -315,7 +322,7 @@ async function generateTemplateDraft(ownerId, { topic, conceptId, sessionCount =
     'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
     'DAY: <số ngày kể từ lúc bắt đầu, 1-60> | DURATION: <phút, 15-120> | THEORY: <tóm tắt lý thuyết ngắn 1-2 câu> | NOTE: <hoạt động ngắn bằng tiếng Việt>';
 
-  const { answer } = await ai.ask(prompt);
+  const { answer } = await ai.ask(prompt, 'generate_template');
   let steps = parseGeneratedTemplateSteps(answer);
   const valid = steps.length > 0;
 
@@ -406,7 +413,7 @@ async function generateStudyPlan(ownerId, goalId) {
     'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
     `DAY: <số ngày kể từ hôm nay, 1-60> | DURATION: <phút, 15-120>${conceptFieldFormat} | NOTE: <hoạt động ngắn bằng tiếng Việt>`;
 
-  const { answer } = await ai.ask(prompt);
+  const { answer } = await ai.ask(prompt, 'generate_plan');
   let parsed = parseGeneratedSessions(answer, leafIds);
   const valid = parsed.length > 0;
 

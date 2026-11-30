@@ -2,6 +2,8 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
 const aiConfigService = require('../../modules/ai-config/ai-config.service');
+const { FEATURE_KEYS } = require('../../modules/ai-config/ai-config.features');
+const logger = require('../../config/logger');
 
 // Falls back to a deterministic stub when no key is configured, so dev/CI never needs a real key.
 let client = null;
@@ -11,17 +13,23 @@ function getClient() {
   return client;
 }
 
-async function ask(prompt) {
-  const config = await aiConfigService.getCurrentConfig();
-
+function validatePrompt(prompt, feature, config) {
+  if (!FEATURE_KEYS.includes(feature)) throw new Error(`Unknown AI feature: ${feature}`);
+  if (config.features[feature] === false) {
+    throw new ApiError(503, 'Tính năng AI này đang được tắt', 'AI_FEATURE_DISABLED');
+  }
   if (config.limits.maxPromptChars !== null && prompt.length > config.limits.maxPromptChars) {
     throw ApiError.badRequest('Nội dung gửi AI vượt giới hạn độ dài', 'AI_PROMPT_TOO_LONG');
   }
+}
 
+async function generate(prompt, config, maxOutputTokens, requireLive = false) {
   const genAI = getClient();
-  if (!genAI) return { answer: `AI stub response for: ${prompt}` };
+  if (!genAI) {
+    if (requireLive) throw new ApiError(503, 'Dịch vụ AI chưa được cấu hình', 'AI_NOT_CONFIGURED');
+    return { answer: `AI stub response for: ${prompt}` };
+  }
 
-  const maxOutputTokens = config.limits.maxOutputTokensPerRequest;
   const model = genAI.getGenerativeModel({
     model: config.model,
     ...(maxOutputTokens !== null ? { generationConfig: { maxOutputTokens } } : {}),
@@ -31,4 +39,33 @@ async function ask(prompt) {
   return { answer: result.response.text() };
 }
 
-module.exports = { ask };
+async function ask(prompt, feature) {
+  const config = await aiConfigService.getCurrentConfig();
+  validatePrompt(prompt, feature, config);
+  return generate(prompt, config, config.limits.maxOutputTokensPerRequest);
+}
+
+async function testPrompt(question) {
+  const config = await aiConfigService.getCurrentConfig();
+  validatePrompt(question, 'qa', config);
+  if (!env.GEMINI_API_KEY) throw new ApiError(503, 'Dịch vụ AI chưa được cấu hình', 'AI_NOT_CONFIGURED');
+
+  const maxOutputTokens = Math.min(config.limits.maxOutputTokensPerRequest ?? 256, 256);
+  const started = Date.now();
+  try {
+    const { answer } = await generate(question, config, maxOutputTokens, true);
+    return {
+      answer,
+      provider: config.provider,
+      model: config.model,
+      maxOutputTokens,
+      latencyMs: Date.now() - started,
+    };
+  } catch (err) {
+    if (err.status) throw err;
+    logger.error({ err }, 'AI configuration test failed');
+    throw new ApiError(502, 'Không thể kiểm tra cấu hình AI', 'AI_CONFIG_TEST_FAILED');
+  }
+}
+
+module.exports = { ask, testPrompt };

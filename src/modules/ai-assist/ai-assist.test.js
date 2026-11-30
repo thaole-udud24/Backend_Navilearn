@@ -41,6 +41,17 @@ describe('ai-assist module', () => {
     expect(high.scorePercent).toBeGreaterThan(low.scorePercent);
   });
 
+  it('keeps deterministic essay scoring when AI grading feedback is disabled', async () => {
+    const ai = require('../../integrations/ai');
+    ai.ask.mockRejectedValueOnce(Object.assign(new Error('Disabled'), { code: 'AI_FEATURE_DISABLED' }));
+    const result = await gradeEssay('owner1', {
+      conceptId: 'c1',
+      referenceAnswer: 'định lý Pytago',
+      studentText: 'định lý Pytago',
+    });
+    expect(result).toMatchObject({ scorePercent: 100, feedback: '' });
+  });
+
   it('B5: grades against the rubric using weightPct/totalPoints, not a raw maxPoints field', async () => {
     const assessmentConfigService = require('../assessment-config/assessment-config.service');
     const ai = require('../../integrations/ai');
@@ -156,9 +167,14 @@ describe('ai-assist module', () => {
       const leaf2 = 'a'.repeat(23) + '2';
       knowledgeService.getDescendantLeafIds.mockResolvedValue([leaf1, leaf2]);
       Concept.find.mockReturnValue({
-        limit: () => [{ _id: leaf1, name: 'Đạo hàm' }, { _id: leaf2, name: 'Tích phân' }],
+        limit: () => [
+          { _id: leaf1, name: 'Đạo hàm' },
+          { _id: leaf2, name: 'Tích phân' },
+        ],
       });
-      ai.ask.mockResolvedValueOnce({ answer: `DAY: 1 | DURATION: 30 | CONCEPT: ${leaf1} | NOTE: Ôn đạo hàm` });
+      ai.ask.mockResolvedValueOnce({
+        answer: `DAY: 1 | DURATION: 30 | CONCEPT: ${leaf1} | NOTE: Ôn đạo hàm`,
+      });
       const { plan } = await generateStudyPlan('u1', 'g1');
       expect(plan.sessions[0].concept).toBe(leaf1);
     });

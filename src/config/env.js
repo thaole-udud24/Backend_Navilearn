@@ -24,6 +24,7 @@ const schema = z.object({
   LOGIN_MAX_ATTEMPTS: z.coerce.number().default(5),
   LOGIN_LOCK_MINUTES: z.coerce.number().default(15),
   STORAGE_UPLOAD_DIR: z.string().default('uploads'),
+  BACKUP_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),

@@ -36,8 +36,18 @@ const removeCtrl = asyncHandler(async (req, res) => {
 });
 
 const updateCurrentConfigCtrl = asyncHandler(async (req, res) => {
-  const config = await service.updateCurrentConfig(req.user.id, req.body);
+  const config = await service.updateCurrentConfig(req.user.id, req.body, req.ip);
   return ok(res, config, 'AI configuration updated');
+});
+
+const toggleFeatureCtrl = asyncHandler(async (req, res) => {
+  const config = await service.setFeatureEnabled(req.user.id, req.params.feature, req.body.enabled, req.ip);
+  return ok(res, config, 'AI feature updated');
+});
+
+const testCurrentConfigCtrl = asyncHandler(async (req, res) => {
+  const result = await service.testCurrentConfig(req.user.id, req.body.question, req.ip);
+  return ok(res, result, 'AI configuration test completed');
 });
 
 module.exports = {
@@ -48,4 +58,6 @@ module.exports = {
   removeCtrl,
   getCurrentConfigCtrl,
   updateCurrentConfigCtrl,
+  toggleFeatureCtrl,
+  testCurrentConfigCtrl,
 };
