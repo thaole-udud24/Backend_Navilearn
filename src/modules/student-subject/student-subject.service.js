@@ -41,7 +41,7 @@ async function create(ownerId, data) {
 
 async function listForOwner(ownerId, query) {
   const { page, limit, skip } = parsePagination(query);
-  const filter = { owner: ownerId };
+  const filter = { owner: ownerId, archivedAt: query.status === 'archived' ? { $ne: null } : null };
   const [items, total] = await Promise.all([
     StudentSubjectItem.find(filter)
       .sort({ pinned: -1, displayOrder: 1, createdAt: -1 })
@@ -55,7 +55,7 @@ async function listForOwner(ownerId, query) {
 
 // Non-paginated list for the Global Subject Filter dropdown (excludes soft-deleted by default plugin).
 async function listAllForOwner(ownerId) {
-  return StudentSubjectItem.find({ owner: ownerId })
+  return StudentSubjectItem.find({ owner: ownerId, archivedAt: null })
     .sort({ pinned: -1, displayOrder: 1, createdAt: -1 })
     .populate('concept', 'name description status');
 }
@@ -99,8 +99,9 @@ async function restore(id, requester) {
   return item;
 }
 
-async function update(id, requester, data) {
+async function update(id, requester, { archived, ...data }) {
   const item = await getOwned(id, requester);
+  if (archived !== undefined) item.archivedAt = archived ? item.archivedAt ?? new Date() : null;
   Object.assign(item, data, { updatedBy: requester.id });
   await item.save();
   return item;

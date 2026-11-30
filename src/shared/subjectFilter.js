@@ -33,7 +33,7 @@ async function resolveSubjectConceptIds(subjectId, requester) {
 
   if (requester?.role === ROLES.STUDENT) {
     const rootId = subject.parentConcept ? await findRootConceptId(subject) : subject._id;
-    const enrolled = await StudentSubjectItem.exists({ owner: requester.id, concept: rootId });
+    const enrolled = await StudentSubjectItem.exists({ owner: requester.id, concept: rootId, archivedAt: null });
     if (!enrolled) {
       throw ApiError.forbidden('Bạn không có quyền truy cập môn học này', 'SUBJECT_FORBIDDEN');
     }

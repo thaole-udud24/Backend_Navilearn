@@ -1,0 +1,156 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const mongoose = require('mongoose');
+const env = require('../../config/env');
+const logger = require('../../config/logger');
+const Deletion = require('./learning-deletion.model');
+const StudentSubject = require('../student-subject/student-subject.model');
+const StudentDocument = require('../student-document/student-document.model');
+const PersonalConcept = require('../knowledge/knowledge.personal.model');
+const Proposal = require('../knowledge/knowledge.proposal.model');
+const ConceptNote = require('../knowledge/knowledge.note.model');
+const Concept = require('../knowledge/knowledge.model');
+const Plan = require('../planning/planning.model');
+const Goal = require('../planning/planning.goal.model');
+const AiAssist = require('../ai-assist/ai-assist.model');
+const User = require('../account/account.auth.model');
+const OWNER_PATHS = ['owner', 'user', 'student'];
+
+const collection = (db, model) => db.collection(model.collection.name);
+
+async function unlinkUpload(root, folder, url) {
+  const prefix = `/uploads/${folder}/`;
+  const name = url?.startsWith(prefix) ? url.slice(prefix.length) : '';
+  if (!name || /[\\/:]/.test(name) || name === '.' || name === '..') return;
+  await fs.unlink(path.resolve(root, folder, name)).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+async function purgeDocuments(db, root, filter) {
+  const docs = collection(db, StudentDocument);
+  for await (const doc of docs.find(filter, { projection: { owner: 1, fileUrl: 1, versions: 1 } })) {
+    const urls = [doc.fileUrl, ...(doc.versions ?? []).map((version) => version.fileUrl)];
+    await Promise.all(urls.map((url) => unlinkUpload(root, 'student-documents', url)));
+    await Promise.all([
+      collection(db, Goal).updateMany({ owner: doc.owner, documentIds: doc._id }, { $pull: { documentIds: doc._id } }),
+      collection(db, Proposal).deleteMany({ owner: doc.owner, sourceDocument: doc._id }),
+      collection(db, AiAssist).deleteMany({ owner: doc.owner, 'sources.documentId': doc._id, 'sources.type': 'personal' }),
+    ]);
+    await docs.deleteOne({ _id: doc._id, owner: doc.owner });
+  }
+}
+
+async function descendants(db, root) {
+  if (!root) return [];
+  const ids = [root];
+  const seen = new Set([String(root)]);
+  let parents = [root];
+  while (parents.length) {
+    const rows = await collection(db, Concept).find({ parentConcept: { $in: parents } }, { projection: { _id: 1 } }).toArray();
+    parents = rows.map((row) => row._id).filter((id) => !seen.has(String(id)));
+    for (const id of parents) seen.add(String(id));
+    ids.push(...parents);
+  }
+  return ids;
+}
+
+function ownedModels() {
+  return Object.values(mongoose.models).flatMap((model) => {
+    const paths = OWNER_PATHS.filter((field) => model.schema.path(field)?.options.ref === 'User');
+    return model !== User && paths.length ? [{ model, paths }] : [];
+  });
+}
+
+async function purgeSubject(db, root, { target, owner }) {
+  const subjects = collection(db, StudentSubject);
+  const subject = await subjects.findOne({ _id: target, owner });
+  if (!subject) return;
+  const concepts = await descendants(db, subject.concept);
+  const docLinks = [{ studentSubject: target }];
+  if (concepts.length) docLinks.push({ studentSubject: null, concept: { $in: concepts } });
+  await purgeDocuments(db, root, { owner, $or: docLinks });
+
+  const personal = collection(db, PersonalConcept);
+  const nodes = await personal.distinct('_id', { owner, studentSubject: target });
+  await collection(db, ConceptNote).deleteMany({ owner, personalConcept: { $in: nodes } });
+  await personal.deleteMany({ owner, studentSubject: target });
+  await collection(db, Proposal).deleteMany({ owner, studentSubject: target });
+
+  if (concepts.length) {
+    const affected = { concept: { $in: concepts } };
+    const goalIds = await collection(db, Goal).distinct('_id', { owner, ...affected });
+    const plans = collection(db, Plan);
+    await plans.deleteMany({ owner, goal: { $in: goalIds } });
+    await plans.updateMany({ owner, 'sessions.concept': { $in: concepts } }, { $pull: { sessions: affected } });
+    await Promise.all(ownedModels().filter(({ model }) => model.schema.path('concept')?.options.ref === 'Concept')
+      .map(({ model, paths }) => collection(db, model).deleteMany({
+        ...affected, $or: paths.map((field) => ({ [field]: owner })),
+      })));
+  }
+  await subjects.deleteOne({ _id: target, owner });
+}
+
+async function purgeAccount(db, root, { owner }) {
+  const users = collection(db, User);
+  const user = await users.findOne({ _id: owner }, { projection: { avatarUrl: 1, role: 1 } });
+  await unlinkUpload(root, 'avatars', user?.avatarUrl);
+  const models = ownedModels();
+  if (user?.role === 'admin') {
+    await Promise.all(models.filter(({ paths }) => paths.includes('user'))
+      .map(({ model }) => collection(db, model).deleteMany({ user: owner })));
+  } else {
+    await purgeDocuments(db, root, { owner });
+    await Promise.all(models.filter(({ model }) => model !== StudentDocument)
+      .map(({ model, paths }) => collection(db, model).deleteMany({ $or: paths.map((field) => ({ [field]: owner })) })));
+  }
+  await users.deleteOne({ _id: owner });
+}
+
+async function applyDeletion(db, root, receipt) {
+  if (receipt.kind === 'document') return purgeDocuments(db, root, { _id: receipt.target, owner: receipt.owner });
+  if (receipt.kind === 'subject') return purgeSubject(db, root, receipt);
+  return purgeAccount(db, root, receipt);
+}
+
+async function execute(receipt) {
+  await applyDeletion(mongoose.connection.db, env.STORAGE_UPLOAD_DIR, receipt);
+  await Deletion.updateOne({ _id: receipt._id }, { $set: { finishedAt: new Date() } });
+  logger.info({ kind: receipt.kind, target: receipt.target }, 'Permanent learning data deletion finished');
+}
+
+async function deletePermanently(kind, target, owner) {
+  const key = { kind, target, owner };
+  const receipt = await Deletion.findOneAndUpdate(key, { $setOnInsert: key }, { upsert: true, new: true });
+  if (!receipt.finishedAt) await execute(receipt);
+}
+
+async function replayDeletions(db, root) {
+  for await (const receipt of Deletion.find().sort({ createdAt: 1 }).lean().cursor()) {
+    await applyDeletion(db, root, receipt);
+    await collection(db, Deletion).updateOne({ _id: receipt._id }, { $setOnInsert: receipt }, { upsert: true });
+  }
+}
+
+function startDeletionRecovery() {
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      for await (const receipt of Deletion.find({ finishedAt: null }).lean().cursor()) {
+        try { await execute(receipt); }
+        catch (error) { logger.error({ error, receiptId: receipt._id }, 'Permanent deletion will be retried'); }
+      }
+    } catch (error) {
+      logger.error({ error }, 'Permanent deletion recovery failed');
+    } finally {
+      running = false;
+    }
+  };
+  void run();
+  const timer = setInterval(run, 60_000);
+  return () => clearInterval(timer);
+}
+
+module.exports = { deletePermanently, replayDeletions, startDeletionRecovery };
