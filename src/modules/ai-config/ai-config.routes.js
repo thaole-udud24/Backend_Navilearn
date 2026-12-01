@@ -12,6 +12,7 @@ const {
   featureParamsSchema,
   toggleFeatureSchema,
   testCurrentConfigSchema,
+  analyticsQuerySchema,
 } = require('./ai-config.validation');
 const ctrl = require('./ai-config.controller');
 
@@ -40,6 +41,8 @@ router.post(
   validate(testCurrentConfigSchema),
   ctrl.testCurrentConfigCtrl,
 );
+router.get('/usage', authorize(ROLES.ADMIN), validate(analyticsQuerySchema, 'query'), ctrl.usageCtrl);
+router.get('/help-distribution', authorize(ROLES.ADMIN), validate(analyticsQuerySchema, 'query'), ctrl.helpDistributionCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.patch(
   '/:id/status',
