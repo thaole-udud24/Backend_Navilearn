@@ -579,8 +579,15 @@ async function updateGoal(id, requester, data) {
 }
 
 async function removeGoal(id, requester) {
-  const goal = await getOwnedGoal(id, requester);
-  await goal.softDelete();
+  await getOwnedGoal(id, requester);
+  // Goals saved on the old 0–100 scale still need to be deletable.
+  // Validate only the deletion marker, not the unchanged goal fields.
+  const result = await PlanningGoal.updateOne(
+    { _id: id, owner: requester.id, deletedAt: null },
+    { $set: { deletedAt: new Date() } },
+    { runValidators: true },
+  );
+  if (result.matchedCount === 0) throw ApiError.notFound('Goal not found');
 }
 
 // B2: one open draft per owner at a time, matching the single-banner wireframe. Upserts in place
