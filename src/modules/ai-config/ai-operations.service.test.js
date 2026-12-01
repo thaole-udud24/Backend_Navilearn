@@ -5,6 +5,7 @@ process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test_refresh
 jest.mock('../ai-assist/ai-assist.model', () => ({ find: jest.fn(), countDocuments: jest.fn(), findOneAndUpdate: jest.fn() }));
 jest.mock('../student-document/student-document.model', () => ({ countDocuments: jest.fn(), updateMany: jest.fn() }));
 jest.mock('../asset/asset.model', () => ({ countDocuments: jest.fn(), updateMany: jest.fn() }));
+jest.mock('../knowledge/knowledge.model', () => ({ find: jest.fn() }));
 jest.mock('../../integrations/ai/usage.model', () => ({ findOne: jest.fn() }));
 jest.mock('./ai-config.service', () => ({ getCurrentConfig: jest.fn() }));
 jest.mock('../../shared/audit-log', () => ({ record: jest.fn() }));
@@ -12,6 +13,7 @@ jest.mock('../../shared/audit-log', () => ({ record: jest.fn() }));
 const AiAssist = require('../ai-assist/ai-assist.model');
 const StudentDocument = require('../student-document/student-document.model');
 const Asset = require('../asset/asset.model');
+const Concept = require('../knowledge/knowledge.model');
 const config = require('./ai-config.service');
 const audit = require('../../shared/audit-log');
 const operations = require('./ai-operations.service');
@@ -49,10 +51,15 @@ describe('AI operations service', () => {
   });
 
   it('queues only eligible documents for a concept', async () => {
+    Concept.find.mockReturnValue({ select: () => ({ lean: () => Promise.resolve([
+      { _id: id, parentConcept: null },
+      { _id: '64b000000000000000000003', parentConcept: id },
+    ]) }) });
     StudentDocument.updateMany.mockResolvedValue({ matchedCount: 2 });
     const result = await operations.requestReindex({ scope: 'personal', conceptId: id }, admin);
     expect(result.queued).toBe(2);
-    expect(StudentDocument.updateMany.mock.calls[0][0]).toMatchObject({ status: 'active', concept: id, processingStatus: 'READY' });
+    expect(StudentDocument.updateMany.mock.calls[0][0]).toMatchObject({ status: 'active',
+      concept: { $in: [id, '64b000000000000000000003'] }, processingStatus: 'READY' });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'ai.document.reindex', meta: { scope: 'personal', count: 2 } }));
   });
 });

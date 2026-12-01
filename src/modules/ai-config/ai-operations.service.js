@@ -6,6 +6,7 @@ const AiAssist = require('../ai-assist/ai-assist.model');
 const AiUsage = require('../../integrations/ai/usage.model');
 const StudentDocument = require('../student-document/student-document.model');
 const Asset = require('../asset/asset.model');
+const Concept = require('../knowledge/knowledge.model');
 const { getCurrentConfig } = require('./ai-config.service');
 
 async function listReports(query) {
@@ -68,8 +69,25 @@ async function requestReindex(input, adminId, ip) {
   }
   const scope = input.scope;
   const Model = scope === 'personal' ? StudentDocument : Asset;
+  let concepts;
+  if (input.conceptId) {
+    const rows = await Concept.find({ deletedAt: null }).select('_id parentConcept').lean();
+    const byId = new Map(rows.map((row) => [String(row._id), row]));
+    const subject = byId.get(input.conceptId);
+    if (!subject || subject.parentConcept) throw ApiError.notFound('Không tìm thấy môn học');
+    const rootOf = (row) => {
+      const seen = new Set();
+      let current = row;
+      while (current?.parentConcept && !seen.has(String(current._id))) {
+        seen.add(String(current._id));
+        current = byId.get(String(current.parentConcept));
+      }
+      return current;
+    };
+    concepts = rows.filter((row) => String(rootOf(row)?._id) === input.conceptId).map((row) => row._id);
+  }
   const filter = { status: 'active', ...(scope === 'shared' ? { studentVisible: true } : {}),
-    ...(input.documentId ? { _id: input.documentId } : { concept: input.conceptId }),
+    ...(input.documentId ? { _id: input.documentId } : { concept: { $in: concepts } }),
     ...(scope === 'personal' ? { processingStatus: 'READY', 'textChunks.0': { $exists: true } } : {}),
   };
   const result = await Model.updateMany(filter, { $set: { aiReindexRequestedAt: new Date() } }, { timestamps: false });
