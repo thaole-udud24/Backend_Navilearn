@@ -3,6 +3,8 @@ require('dotenv').config();
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  GEMINI_INPUT_USD_PER_MILLION: z.coerce.number().min(0).optional(),
+  GEMINI_OUTPUT_USD_PER_MILLION: z.coerce.number().min(0).optional(),
   PORT: z.coerce.number().default(5000),
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
   JWT_ACCESS_SECRET: z.string().min(8, 'JWT_ACCESS_SECRET is required'),
