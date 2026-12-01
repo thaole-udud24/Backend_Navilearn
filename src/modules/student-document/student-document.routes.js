@@ -17,6 +17,8 @@ router.use(authenticate, authorize(ROLES.STUDENT));
 
 router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
+router.get('/:id/file', validate(idParamsSchema, 'params'), ctrl.downloadCtrl);
+router.get('/:id/preview', validate(idParamsSchema, 'params'), ctrl.previewCtrl);
 router.post('/', uploadDocument, validate(createSchema), ctrl.createCtrl);
 router.post('/:id/analyze', validate(idParamsSchema, 'params'), ctrl.analyzeCtrl);
 router.post('/:id/versions', validate(idParamsSchema, 'params'), uploadDocument, ctrl.replaceVersionCtrl);

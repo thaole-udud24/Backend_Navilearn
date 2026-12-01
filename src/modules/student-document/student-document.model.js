@@ -28,6 +28,10 @@ const studentDocumentSchema = new mongoose.Schema(
     versions: { type: [versionSchema], default: [] },
     description: { type: String, trim: true, maxlength: 500, default: '' },
     tags: { type: [String], default: [] },
+    important: { type: Boolean, default: false },
+    studentSubject: { type: mongoose.Schema.Types.ObjectId, ref: 'StudentSubjectItem', default: null },
+    knowledgeNode: { type: mongoose.Schema.Types.ObjectId, ref: 'PersonalConcept', default: null },
+    quotaSlot: { type: Number, select: false },
     status: { type: String, enum: ['active', 'removed'], default: 'active' },
     // Subject tag (BR-20 "gắn với mục tiêu") — nullable: documents that predate this field, or
     // that a student never tags, stay valid with no subject.
@@ -47,6 +51,10 @@ studentDocumentSchema.plugin(softDeletePlugin);
 studentDocumentSchema.plugin(auditPlugin);
 studentDocumentSchema.index({ owner: 1, status: 1, createdAt: -1 });
 studentDocumentSchema.index({ owner: 1, textChunks: 'text' }, { default_language: 'none' });
+studentDocumentSchema.index(
+  { studentSubject: 1, quotaSlot: 1 },
+  { unique: true, partialFilterExpression: { status: 'active', quotaSlot: { $type: 'number' } } },
+);
 
 module.exports = mongoose.model('StudentDocumentItem', studentDocumentSchema);
 module.exports.DOCUMENT_ROLES = DOCUMENT_ROLES;
