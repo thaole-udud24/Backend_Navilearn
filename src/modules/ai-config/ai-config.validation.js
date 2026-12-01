@@ -21,6 +21,12 @@ const featureParamsSchema = z.object({ feature: z.enum(FEATURE_KEYS) }).strict()
 const toggleFeatureSchema = z.object({ enabled: z.boolean() }).strict();
 const testCurrentConfigSchema = z.object({ question: z.string().trim().min(1).max(2000) }).strict();
 
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value);
+const analyticsQuerySchema = z.object({ from: day, to: day }).strict().refine((value) => {
+  const span = Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`);
+  return span >= 0 && span < 120 * 86400000;
+}, { message: 'Khoảng ngày phải từ 1 đến 120 ngày' });
+
 const updateCurrentConfigSchema = z
   .object({
     model: z
@@ -56,4 +62,5 @@ module.exports = {
   toggleFeatureSchema,
   testCurrentConfigSchema,
   updateCurrentConfigSchema,
+  analyticsQuerySchema,
 };

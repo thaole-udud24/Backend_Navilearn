@@ -1,6 +1,7 @@
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./ai-config.service');
+const analytics = require('./ai-analytics.service');
 const { ROLES } = require('../../shared/roles');
 
 const getCurrentConfigCtrl = asyncHandler(async (_req, res) => {
@@ -50,6 +51,9 @@ const testCurrentConfigCtrl = asyncHandler(async (req, res) => {
   return ok(res, result, 'AI configuration test completed');
 });
 
+const usageCtrl = asyncHandler(async (req, res) => ok(res, await analytics.getUsage(req.query)));
+const helpDistributionCtrl = asyncHandler(async (req, res) => ok(res, await analytics.getHelpDistribution(req.query)));
+
 module.exports = {
   createCtrl,
   listCtrl,
@@ -60,4 +64,6 @@ module.exports = {
   updateCurrentConfigCtrl,
   toggleFeatureCtrl,
   testCurrentConfigCtrl,
+  usageCtrl,
+  helpDistributionCtrl,
 };
