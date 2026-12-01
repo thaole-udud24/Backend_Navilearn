@@ -26,15 +26,6 @@ async function listForOwner(ownerId, query) {
   return { items, meta: buildMeta(page, limit, total) };
 }
 
-async function listAll(query) {
-  const { page, limit, skip } = parsePagination(query);
-  const filter = query.status ? { status: query.status } : {};
-  const [items, total] = await Promise.all([
-    NotificationItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
-    NotificationItem.countDocuments(filter),
-  ]);
-  return { items, meta: buildMeta(page, limit, total) };
-}
 
 async function getOwned(id, requester) {
   const item = await NotificationItem.findById(id);
@@ -152,7 +143,6 @@ async function listBroadcasts(query) {
 module.exports = {
   create,
   listForOwner,
-  listAll,
   getOwned,
   updateStatus,
   remove,
