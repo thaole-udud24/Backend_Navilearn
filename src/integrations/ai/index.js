@@ -1,4 +1,4 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { GoogleGenerativeAI, TaskType } = require('@google/generative-ai');
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
 const aiConfigService = require('../../modules/ai-config/ai-config.service');
@@ -45,6 +45,27 @@ async function ask(prompt, feature) {
   return generate(prompt, config, config.limits.maxOutputTokensPerRequest);
 }
 
+async function embedTexts(texts, { query = false } = {}) {
+  const genAI = getClient();
+  if (!genAI) throw new ApiError(503, 'Dịch vụ AI chưa được cấu hình', 'AI_NOT_CONFIGURED');
+  if (texts.length === 0) return [];
+  const model = genAI.getGenerativeModel({ model: env.GEMINI_EMBEDDING_MODEL });
+  const taskType = query ? TaskType.RETRIEVAL_QUERY : TaskType.RETRIEVAL_DOCUMENT;
+  const requests = texts.map((text) => ({ content: { role: 'user', parts: [{ text }] }, taskType }));
+  const { embeddings } = await model.batchEmbedContents({ requests }, { timeout: 30_000 });
+  if (embeddings.length !== texts.length || embeddings.some(({ values }) =>
+    !Array.isArray(values) || !values.length || !values.every(Number.isFinite))) {
+    throw new ApiError(502, 'Dịch vụ AI trả về chỉ mục tài liệu không hợp lệ', 'INVALID_EMBEDDINGS');
+  }
+  return embeddings.map(({ values }) => values);
+}
+
+async function askLive(prompt, feature) {
+  const config = await aiConfigService.getCurrentConfig();
+  validatePrompt(prompt, feature, config);
+  return generate(prompt, config, config.limits.maxOutputTokensPerRequest, true, feature);
+}
+
 async function testPrompt(question) {
   const config = await aiConfigService.getCurrentConfig();
   validatePrompt(question, 'qa', config);
@@ -68,4 +89,4 @@ async function testPrompt(question) {
   }
 }
 
-module.exports = { ask, testPrompt };
+module.exports = { ask, askLive, testPrompt, embedTexts };

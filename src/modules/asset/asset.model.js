@@ -4,6 +4,7 @@ const auditPlugin = require('../../plugins/audit.plugin');
 // Reuse the student-document module's role enum instead of duplicating it (same business concept,
 // "document_role" per doc section 3.2).
 const { DOCUMENT_ROLES } = require('../student-document/student-document.model');
+const documentAi = require('../student-document/document-ai.fields');
 
 // Tài liệu nguồn (PDF/DOCX) uploaded by Admin — no text extraction / OCR yet (BRD: "chưa hỗ trợ
 // OCR"), so a file is marked `active` as soon as it's stored, with no fake processing step.
@@ -27,6 +28,7 @@ const assetSchema = new mongoose.Schema(
     // this past 'pending' today, same as subject.document's old processingStatus.
     processingStatus: { type: String, enum: ['pending', 'processed', 'error'], default: 'pending' },
     status: { type: String, enum: ['active', 'removed'], default: 'active' },
+    documentAi,
   },
   { timestamps: true },
 );
