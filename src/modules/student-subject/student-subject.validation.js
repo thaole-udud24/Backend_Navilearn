@@ -14,6 +14,7 @@ const createSchema = z
 const updateSchema = z
   .object({
     pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
     displayOrder: z.number().int().optional(),
     customTitle: z.string().trim().min(1).max(200).optional(),
     customDescription: z.string().trim().max(500).optional(),
@@ -24,6 +25,7 @@ const updateSchema = z
 const listQuerySchema = z.object({
   page: z.string().optional(),
   limit: z.string().optional(),
+  status: z.enum(['active', 'archived']).optional(),
 });
 
 const idParamsSchema = z.object({ id: objectId });
