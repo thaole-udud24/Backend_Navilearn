@@ -84,6 +84,7 @@ async function indexOne(model, scope, config, shared) {
     $expr: { $or: [
       { $ne: [{ $ifNull: ['$documentAi.fileUrl', ''] }, '$fileUrl'] },
       { $ne: [{ $ifNull: ['$documentAi.embeddingModel', ''] }, env.GEMINI_EMBEDDING_MODEL] },
+      { $gt: [{ $ifNull: ['$aiReindexRequestedAt', new Date(0)] }, { $ifNull: ['$documentAi.indexedAt', new Date(0)] }] },
     ] },
   }, { $set: { 'documentAi.claim': claim, 'documentAi.nextAttemptAt': new Date(Date.now() + LEASE) } },
   { new: true, sort: { updatedAt: 1 }, timestamps: false }).select('+textChunks').lean();
@@ -112,6 +113,7 @@ async function indexOne(model, scope, config, shared) {
         ...result,
         fileUrl: item.fileUrl,
         embeddingModel: env.GEMINI_EMBEDDING_MODEL,
+        indexedAt: new Date(),
         chunks: texts.map((text, i) => ({ text, vector: vectors[i] })),
       },
       ...(shared ? { processingStatus: texts.length ? 'processed' : 'error' } : {}),

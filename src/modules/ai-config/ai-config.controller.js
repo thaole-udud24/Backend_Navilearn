@@ -2,6 +2,7 @@ const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./ai-config.service');
 const analytics = require('./ai-analytics.service');
+const operations = require('./ai-operations.service');
 const { ROLES } = require('../../shared/roles');
 
 const getCurrentConfigCtrl = asyncHandler(async (_req, res) => {
@@ -53,6 +54,15 @@ const testCurrentConfigCtrl = asyncHandler(async (req, res) => {
 
 const usageCtrl = asyncHandler(async (req, res) => ok(res, await analytics.getUsage(req.query)));
 const helpDistributionCtrl = asyncHandler(async (req, res) => ok(res, await analytics.getHelpDistribution(req.query)));
+const reportsCtrl = asyncHandler(async (req, res) => {
+  const { items, meta } = await operations.listReports(req.query);
+  return ok(res, items, 'OK', meta);
+});
+const resolveReportCtrl = asyncHandler(async (req, res) => ok(res,
+  await operations.resolveReport(req.params.id, req.user.id, req.body.note, req.ip)));
+const serviceStatusCtrl = asyncHandler(async (_req, res) => ok(res, await operations.getServiceStatus()));
+const reindexCtrl = asyncHandler(async (req, res) => ok(res,
+  await operations.requestReindex(req.body, req.user.id, req.ip)));
 
 module.exports = {
   createCtrl,
@@ -66,4 +76,8 @@ module.exports = {
   testCurrentConfigCtrl,
   usageCtrl,
   helpDistributionCtrl,
+  reportsCtrl,
+  resolveReportCtrl,
+  serviceStatusCtrl,
+  reindexCtrl,
 };

@@ -45,6 +45,7 @@ const studentDocumentSchema = new mongoose.Schema(
     suggestedConcepts: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Concept' }], default: [] },
     analyzedAt: { type: Date, default: null },
     documentAi,
+    aiReindexRequestedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

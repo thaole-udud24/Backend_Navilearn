@@ -569,6 +569,10 @@ async function report(id, requesterId, { reason }) {
   item.reported = true;
   item.reportReason = reason;
   item.reportedAt = new Date();
+  item.reportStatus = 'open';
+  item.resolutionNote = '';
+  item.resolvedAt = null;
+  item.resolvedBy = null;
   await item.save();
   return item;
 }
