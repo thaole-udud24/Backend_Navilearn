@@ -3,6 +3,8 @@ const { ok, created, noContent } = require('../../utils/response');
 const { record } = require('../../shared/audit-log');
 const service = require('./knowledge.service');
 const templates = require('./knowledge.template.service');
+const { readXlsx } = require('./knowledge.xlsx');
+const ApiError = require('../../utils/ApiError');
 
 const createCtrl = asyncHandler(async (req, res) => {
   const item = await service.create(req.user.id, req.body);
@@ -60,9 +62,25 @@ const subjectGraphCtrl = asyncHandler(async (req, res) => {
 const validateStructureCtrl = asyncHandler(async (req, res) =>
   ok(res, await templates.validateStructure(req.params.id)),
 );
-const copyStructureCtrl = asyncHandler(async (req, res) =>
-  created(res, await templates.copyStructure(req.user.id, req.params.id, req.body), 'Đã sao chép cấu trúc mẫu'),
-);
+const getStructureCtrl = asyncHandler(async (req, res) => ok(res, await templates.getStructure(req.params.id)));
+const readStructureXlsxCtrl = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Thiếu tệp XLSX tải lên');
+  return ok(res, await readXlsx(req.file.buffer));
+});
+const importStructureCtrl = asyncHandler(async (req, res) => {
+  const report = await templates.importStructure(req.user.id, req.params.id, req.body);
+  if (report.createdCount) await record({
+    actorId: req.user.id, action: 'knowledge.structure.import', targetType: 'Concept', targetId: req.params.id,
+    meta: { createdCount: report.createdCount }, ip: req.ip,
+  });
+  return ok(res, report);
+});
+const copyStructureCtrl = asyncHandler(async (req, res) => {
+  const copy = await templates.copyStructure(req.user.id, req.params.id, req.body);
+  await record({ actorId: req.user.id, action: 'knowledge.structure.copy', targetType: 'Concept',
+    targetId: copy.rootId, meta: { sourceId: req.params.id, nodeCount: copy.nodeCount }, ip: req.ip });
+  return created(res, copy, 'Đã sao chép cấu trúc mẫu');
+});
 const deactivateStructureCtrl = asyncHandler(async (req, res) =>
   ok(res, await templates.setStructureStatus(req.user.id, req.params.id, 'archived'), 'Đã ngừng sử dụng cấu trúc mẫu'),
 );
@@ -72,6 +90,9 @@ const restoreStructureCtrl = asyncHandler(async (req, res) =>
 
 module.exports = {
   validateStructureCtrl,
+  getStructureCtrl,
+  readStructureXlsxCtrl,
+  importStructureCtrl,
   copyStructureCtrl,
   deactivateStructureCtrl,
   restoreStructureCtrl,
