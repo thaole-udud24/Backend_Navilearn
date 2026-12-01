@@ -11,6 +11,8 @@ const validRange = (value) => {
   return span >= 0 && span < 366 * 86400000;
 };
 const rangeSchema = z.object(rangeShape).strict().refine(validRange, { message: 'Khoảng ngày phải từ 1 đến 366 ngày' });
+const riskRangeSchema = z.object({ from: day, to: day }).strict().refine(validRange,
+  { message: 'Khoảng ngày phải từ 1 đến 366 ngày' });
 const comparisonSchema = z.object({
   from1: day, to1: day, from2: day, to2: day, subjectId: objectId.optional(),
   metric: z.enum(['registrations', 'activeUsers', 'subjectEnrollments', 'documentUploads', 'assessmentAttempts', 'feedbackReports']),
@@ -22,4 +24,4 @@ const listSchema = z.object({ page: z.string().optional(), limit: z.string().opt
 const idSchema = z.object({ id: objectId }).strict();
 const exportSchema = z.object({ format: z.enum(['xlsx', 'pdf']) }).strict();
 
-module.exports = { rangeSchema, comparisonSchema, createSchema, listSchema, idSchema, exportSchema };
+module.exports = { rangeSchema, riskRangeSchema, comparisonSchema, createSchema, listSchema, idSchema, exportSchema };

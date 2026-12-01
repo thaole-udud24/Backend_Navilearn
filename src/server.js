@@ -7,6 +7,7 @@ const { startFallingBehindJob } = require('./modules/risk/risk.job');
 const { startBackupScheduler } = require('./modules/data-retention/backup.service');
 const { startAlertMonitor } = require('./modules/monitoring/system-monitor.service');
 const { startDocumentAiJob } = require('./modules/student-document/document-ai.service');
+const { startRiskSnapshotJob } = require('./modules/admin-analytics/risk-snapshot.service');
 
 // Separated from app.js so tests can import app without opening a real port/DB connection.
 async function start() {
@@ -17,6 +18,7 @@ async function start() {
   const stopBackupScheduler = startBackupScheduler(logger);
   const stopAlertMonitor = startAlertMonitor(logger);
   const stopDocumentAiJob = startDocumentAiJob();
+  const stopRiskSnapshotJob = startRiskSnapshotJob();
 
   const shutdown = (signal) => () => {
     logger.info(`${signal} received, shutting down`);
@@ -25,6 +27,7 @@ async function start() {
     stopBackupScheduler();
     stopAlertMonitor();
     stopDocumentAiJob();
+    stopRiskSnapshotJob();
     server.close(() => process.exit(0));
   };
   process.on('SIGINT', shutdown('SIGINT'));

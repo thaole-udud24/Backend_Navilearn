@@ -29,6 +29,12 @@ function sections(report) {
       ['Số bản ghi', data.mastery.total], ['Điểm trung bình', data.mastery.averageScore],
       ...Object.entries(data.mastery.distribution).map(([bucket, count]) => [`Mức ${bucket}`, count]),
     ] },
+    ...(data.risk ? [{ name: 'Rủi ro học tập', rows: [
+      ['Ngày đầu có dữ liệu', data.risk.firstRecordedDay || 'Chưa có'],
+      ['Số ngày quét chưa đầy đủ', data.risk.partialDays],
+      ['Học viên có nguy cơ ở ngày mới nhất', data.risk.latest?.atRiskStudents || 0],
+      ...Object.entries(data.risk.byTypeStudentDays).map(([type, count]) => [`Nhóm ${type} (học viên-ngày)`, count]),
+    ] }] : []),
     { name: 'Hỗ trợ và phản hồi', rows: [
       ['Phản hồi người dùng', data.support.feedbackReports],
       ['Báo cáo câu trả lời AI', data.support.aiAnswerReports],

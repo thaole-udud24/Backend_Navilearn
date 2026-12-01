@@ -7,12 +7,14 @@ jest.mock('./admin-analytics.service', () => ({
   listReports: jest.fn(), getReport: jest.fn(), deleteReport: jest.fn(),
 }));
 jest.mock('./admin-analytics.export', () => ({ toExcel: jest.fn(), toPdf: jest.fn() }));
+jest.mock('./risk-snapshot.service', () => ({ getRiskHistory: jest.fn() }));
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const app = require('../../app');
 const service = require('./admin-analytics.service');
 const exporter = require('./admin-analytics.export');
+const riskHistory = require('./risk-snapshot.service');
 
 const root = '/api/v1/admin-analytics';
 const id = '64b000000000000000000002';
@@ -22,7 +24,7 @@ describe('BE-ARP admin analytics API', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('only allows administrators', async () => {
-    for (const path of ['/subjects', '/snapshot?from=2026-11-01&to=2026-11-30', '/reports']) {
+    for (const path of ['/subjects', '/snapshot?from=2026-11-01&to=2026-11-30', '/risk?from=2026-11-01&to=2026-11-30', '/reports']) {
       expect((await request(app).get(root + path)).status).toBe(401);
       expect((await request(app).get(root + path).set(auth('student'))).status).toBe(403);
     }
@@ -36,15 +38,19 @@ describe('BE-ARP admin analytics API', () => {
     expect((await request(app).get(`${root}/reports/bad/export?format=pdf`).set(auth('admin'))).status).toBe(400);
     expect((await request(app).get(`${root}/reports/${id}/export?format=csv`).set(auth('admin'))).status).toBe(400);
     expect(service.getSnapshot).not.toHaveBeenCalled();
+    expect((await request(app).get(`${root}/risk?from=2026-11-30&to=2026-11-01`).set(auth('admin'))).status).toBe(400);
+    expect(riskHistory.getRiskHistory).not.toHaveBeenCalled();
   });
 
   it('returns live snapshot and saved export', async () => {
     service.getSnapshot.mockResolvedValue({ users: { registrations: 2 } });
     service.getReport.mockResolvedValue({ title: 'Report' });
     exporter.toPdf.mockResolvedValue(Buffer.from('%PDF-1.7\nexample'));
+    riskHistory.getRiskHistory.mockResolvedValue({ firstRecordedDay: null, days: [] });
     const live = await request(app).get(`${root}/snapshot?from=2026-11-01&to=2026-11-30`).set(auth('admin'));
     expect(live.status).toBe(200);
     expect(live.body.data.users.registrations).toBe(2);
+    expect((await request(app).get(`${root}/risk?from=2026-11-01&to=2026-11-30`).set(auth('admin'))).body.data.days).toEqual([]);
     const file = await request(app).get(`${root}/reports/${id}/export?format=pdf`).set(auth('admin'));
     expect(file.status).toBe(200);
     expect(file.headers['content-type']).toMatch(/application\/pdf/);

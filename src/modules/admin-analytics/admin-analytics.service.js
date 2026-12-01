@@ -15,6 +15,7 @@ const Feedback = require('../admin-report/admin-report.model');
 const AiAssist = require('../ai-assist/ai-assist.model');
 const QuestionIssue = require('../question-bank/question-issue-report.model');
 const SavedReport = require('./admin-analytics.model');
+const { getRiskHistory } = require('./risk-snapshot.service');
 
 const dateRange = ({ from, to }) => ({ $gte: new Date(`${from}T00:00:00.000Z`),
   $lt: new Date(Date.parse(`${to}T00:00:00.000Z`) + 86400000) });
@@ -54,7 +55,7 @@ async function getSnapshot(filters) {
   const masteryMatch = { deletedAt: null, ...conceptMatch };
 
   const [roles, registrations, activeUsers, enrollmentRows, personalDocuments, sharedDocuments,
-    attemptRows, dailyAttempts, masteryRows, feedback, aiReports, questionIssues] = await Promise.all([
+    attemptRows, dailyAttempts, masteryRows, feedback, aiReports, questionIssues, risk] = await Promise.all([
     User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
     User.countDocuments({ createdAt: range }),
     LoginLog.distinct('user', { success: true, user: { $ne: null }, createdAt: range }),
@@ -77,6 +78,7 @@ async function getSnapshot(filters) {
     Feedback.countDocuments({ deletedAt: null, createdAt: range }),
     AiAssist.countDocuments({ reported: true, deletedAt: null, reportedAt: range }),
     QuestionIssue.countDocuments({ createdAt: range }),
+    getRiskHistory(filters),
   ]);
 
   const bySubjectMap = new Map();
@@ -107,6 +109,7 @@ async function getSnapshot(filters) {
       distribution: Object.fromEntries(masteryRows.map((row) => [String(row._id), row.count])) },
     support: { feedbackReports: feedback, aiAnswerReports: aiReports, questionIssueReports: questionIssues,
       scope: 'global' },
+    risk: { ...risk, scope: 'global', source: 'daily-snapshots' },
   };
 }
 
