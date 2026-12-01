@@ -29,6 +29,7 @@ const assetSchema = new mongoose.Schema(
     processingStatus: { type: String, enum: ['pending', 'processed', 'error'], default: 'pending' },
     status: { type: String, enum: ['active', 'removed'], default: 'active' },
     documentAi,
+    aiReindexRequestedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

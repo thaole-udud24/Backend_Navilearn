@@ -27,6 +27,21 @@ const analyticsQuerySchema = z.object({ from: day, to: day }).strict().refine((v
   return span >= 0 && span < 120 * 86400000;
 }, { message: 'Khoảng ngày phải từ 1 đến 120 ngày' });
 
+const reportQuerySchema = z.object({
+  status: z.enum(['open', 'resolved']).optional(),
+  page: z.string().optional(),
+  limit: z.string().optional(),
+}).strict();
+const resolveReportSchema = z.object({ note: z.string().trim().min(1).max(1000) }).strict();
+const objectId = z.string().regex(/^[a-f\d]{24}$/i);
+const reportIdParamsSchema = z.object({ id: objectId }).strict();
+const reindexSchema = z.object({
+  scope: z.enum(['personal', 'shared']),
+  documentId: objectId.optional(),
+  conceptId: objectId.optional(),
+}).strict().refine((value) => Boolean(value.documentId) !== Boolean(value.conceptId),
+  { message: 'Chọn một tài liệu hoặc một môn' });
+
 const updateCurrentConfigSchema = z
   .object({
     model: z
@@ -63,4 +78,8 @@ module.exports = {
   testCurrentConfigSchema,
   updateCurrentConfigSchema,
   analyticsQuerySchema,
+  reportQuerySchema,
+  resolveReportSchema,
+  reindexSchema,
+  reportIdParamsSchema,
 };

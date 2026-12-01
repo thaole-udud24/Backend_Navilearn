@@ -15,6 +15,7 @@ const indexSchema = new mongoose.Schema({
   nextAttemptAt: Date,
   claim: String,
   failed: Boolean,
+  indexedAt: Date,
 }, { _id: false });
 
 module.exports = { type: indexSchema, select: false };
