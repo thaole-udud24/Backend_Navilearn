@@ -9,7 +9,7 @@ const Session = require('./account.session.model');
 const { toProfile } = require('./account.public');
 const { assertPassword } = require('./account.password.policy');
 const { revokeAllSessions } = require('./account.session.service');
-const { purgeUserData } = require('./account.purge');
+const { deletePermanently } = require('../data-retention/learning-deletion.service');
 const cloudinary = require('../../integrations/cloudinary');
 
 const AVATAR_DIR = path.resolve(env.STORAGE_UPLOAD_DIR, 'avatars');
@@ -110,8 +110,7 @@ async function deleteAccount(userId, { password }) {
       { field: 'password', message: 'Mật khẩu không đúng' },
     ]);
   }
-  await purgeUserData(user.id);
-  await user.deleteOne();
+  await deletePermanently('account', user.id, user.id);
 }
 
 function toDayString(date = new Date()) {

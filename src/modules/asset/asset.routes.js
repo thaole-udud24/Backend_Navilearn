@@ -22,6 +22,8 @@ router.use(authenticate);
 // can only ever see what an admin has published. Managing it (upload/remove) stays admin-only.
 router.get('/', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.get('/:id', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.getCtrl);
+router.get('/:id/file', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.downloadCtrl);
+router.get('/:id/preview', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.previewCtrl);
 router.post('/', authorize(ROLES.ADMIN), uploadAsset, validate(createSchema), ctrl.createCtrl);
 router.post('/import', authorize(ROLES.ADMIN), uploadAssets, validate(importSchema), ctrl.importCtrl);
 router.patch('/:id', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'), validate(updateSchema), ctrl.updateCtrl);

@@ -2,6 +2,7 @@ const ApiError = require('../../utils/ApiError');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./asset.service');
+const { downloadDocument, previewDocument } = require('../../shared/documentFiles');
 
 const listCtrl = asyncHandler(async (req, res) => {
   const { items, meta } = await service.list(req.query, req.user);
@@ -9,8 +10,18 @@ const listCtrl = asyncHandler(async (req, res) => {
 });
 
 const getCtrl = asyncHandler(async (req, res) => {
-  const item = await service.getById(req.params.id);
+  const item = await service.getReadable(req.params.id, req.user);
   return ok(res, item);
+});
+
+const downloadCtrl = asyncHandler(async (req, res, next) => {
+  const item = await service.getReadable(req.params.id, req.user);
+  return downloadDocument(res, next, 'assets', item);
+});
+
+const previewCtrl = asyncHandler(async (req, res) => {
+  const item = await service.getReadable(req.params.id, req.user);
+  return previewDocument(res, 'assets', item);
 });
 
 const createCtrl = asyncHandler(async (req, res) => {
@@ -34,4 +45,4 @@ const importCtrl = asyncHandler(async (req, res) => {
   return ok(res, report, 'Đã xử lý nhập hàng loạt');
 });
 
-module.exports = { listCtrl, getCtrl, createCtrl, removeCtrl, updateCtrl, importCtrl };
+module.exports = { listCtrl, getCtrl, downloadCtrl, previewCtrl, createCtrl, removeCtrl, updateCtrl, importCtrl };

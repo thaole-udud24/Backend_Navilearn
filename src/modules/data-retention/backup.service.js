@@ -17,6 +17,7 @@ const Concept = require('../knowledge/knowledge.model');
 const Assessment = require('../assessment/assessment.model');
 const Planning = require('../planning/planning.model');
 const Mastery = require('../mastery/mastery.model');
+const { replayDeletions } = require('./learning-deletion.service');
 
 const EJSON = mongoose.mongo.BSON.EJSON;
 const BACKUP_DIR = path.resolve(env.STORAGE_UPLOAD_DIR, 'backups');
@@ -268,6 +269,12 @@ async function restoreBackup(id, actorId, ip) {
       if ((counts[name] || 0) !== expected) throw ApiError.badRequest('Restored document count mismatch');
     }
     if (restoredFileCount !== backup.fileCount) throw ApiError.badRequest('Restored file count mismatch');
+    await replayDeletions(target, targetUploadDir);
+    for (const name of Object.keys(counts)) counts[name] = await target.collection(name).countDocuments();
+    restoredFileCount = 0;
+    for await (const file of uploadFiles(targetUploadDir)) {
+      if (file.relative) restoredFileCount += 1;
+    }
     for (const [name, specs] of indexSpecs) {
       for (const spec of specs) {
         if (spec.name === '_id_') continue;

@@ -36,7 +36,23 @@ const importSchema = z.object({
 });
 
 // ---------- admin: sample structures (UC-KNW-17, 19, 22) ----------
-const copyStructureSchema = z.object({ name: z.string().trim().min(1).max(200).optional() });
+const copyStructureSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  targetId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+});
+const templateKey = z.string().trim().min(1).max(100);
+const importStructureSchema = z.object({
+  validateOnly: z.boolean().default(false),
+  rows: z.array(z.object({
+    key: templateKey,
+    parent: templateKey.optional(),
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(2000).optional(),
+    order: z.number().int().min(0).max(100000).optional(),
+    prerequisites: z.array(templateKey).max(30).optional(),
+    related: z.array(templateKey).max(30).optional(),
+  })).min(1).max(500),
+});
 
 // ---------- student: personal structure ----------
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ');
@@ -74,6 +90,7 @@ const generateProposalSchema = z.object({ hint: z.string().trim().max(300).optio
 
 module.exports = {
   copyStructureSchema,
+  importStructureSchema,
   subjectParamsSchema,
   nodeParamsSchema,
   createNodeSchema,

@@ -16,6 +16,7 @@ const studentSubjectSchema = new mongoose.Schema(
     customDescription: { type: String, trim: true, maxlength: 500 },
     customColor: { type: String, trim: true, maxlength: 20 },
     pinned: { type: Boolean, default: false },
+    archivedAt: { type: Date, default: null },
     displayOrder: { type: Number, default: 0 },
   },
   { timestamps: true },

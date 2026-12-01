@@ -23,6 +23,9 @@ const createSchema = z.object({
   description: z.string().trim().max(500).optional(),
   tags: tagsField,
   concept: conceptField,
+  studentSubject: objectId.optional(),
+  knowledgeNode: objectId.nullable().optional(),
+  important: z.preprocess((v) => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).optional(),
 });
 
 const updateSchema = z
@@ -32,6 +35,9 @@ const updateSchema = z
     description: z.string().trim().max(500).optional(),
     tags: tagsField,
     concept: conceptField,
+    studentSubject: objectId.optional(),
+    knowledgeNode: objectId.nullable().optional(),
+    important: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'Không có thay đổi nào');
 
@@ -41,6 +47,7 @@ const listQuerySchema = z.object({
   documentRole: z.enum(DOCUMENT_ROLES).optional(),
   concept: objectId.optional(),
   subjectId: objectId.optional(),
+  studentSubject: objectId.optional(),
   contentSearch: z.string().trim().min(1).max(200).optional(),
 });
 

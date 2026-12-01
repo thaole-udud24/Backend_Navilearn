@@ -4,8 +4,12 @@ const auditPlugin = require('../../plugins/audit.plugin');
 
 const sourceSchema = new mongoose.Schema(
   {
-    concept: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept', required: true },
+    concept: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept' },
     label: { type: String, trim: true, maxlength: 200, default: '' },
+    type: { type: String, enum: ['personal', 'shared'] },
+    documentId: mongoose.Schema.Types.ObjectId,
+    ordinal: Number,
+    citationIndex: Number,
   },
   { _id: false },
 );
