@@ -27,6 +27,30 @@ describe('replacement processing', () => {
   });
 });
 
+describe('protected document downloads', () => {
+  const service = require('./student-document.service');
+  const { downloadCtrl } = require('./student-document.controller');
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('opens the file only after checking document ownership and active status', async () => {
+    const req = { params: { id: 'd1' }, user: { id: 'student1' } };
+    const res = { download: jest.fn(), setHeader: jest.fn() };
+    const next = jest.fn();
+    const read = jest.spyOn(service, 'getOwned').mockResolvedValue({
+      fileUrl: '/uploads/student-documents/example.pdf', originalName: 'Tài liệu.pdf', status: 'active',
+    });
+    await downloadCtrl(req, res, next);
+    expect(read).toHaveBeenCalledWith('d1', 'student1');
+    expect(res.download).toHaveBeenCalledWith(expect.stringMatching(/example\.pdf$/), 'Tài liệu.pdf', expect.any(Function));
+    res.download.mockClear();
+    read.mockResolvedValueOnce({ status: 'removed' });
+    await downloadCtrl(req, res, next);
+    expect(res.download).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }));
+  });
+});
+
 describe('student-document validation', () => {
   const { createSchema } = require('./student-document.validation');
 
@@ -176,7 +200,7 @@ describe('student-document service', () => {
     expect(StudentDocumentItem.find).toHaveBeenCalledWith(
       expect.objectContaining({ owner: 'student1', status: 'active', concept: 'concept1' }),
     );
-    expect(chain.populate).toHaveBeenCalledWith('concept', 'name');
+    expect(chain.populate).toHaveBeenCalledWith(expect.arrayContaining([{ path: 'concept', select: 'name' }]));
   });
 
   it('analyzeDocument matches active concepts and sets processingStatus READY', async () => {

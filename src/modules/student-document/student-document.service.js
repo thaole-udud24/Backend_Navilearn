@@ -7,6 +7,8 @@ const StudentDocumentItem = require('./student-document.model');
 const Concept = require('../knowledge/knowledge.model');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { extractDocumentText } = require('./student-document.extract');
+const StudentSubjectItem = require('../student-subject/student-subject.model');
+const PersonalConcept = require('../knowledge/knowledge.personal.model');
 
 const CHUNK_LENGTH = 1200;
 
@@ -44,8 +46,14 @@ async function list(ownerId, query, requester) {
   } else if (subjectIds) {
     filter.concept = { $in: subjectIds };
   }
+  if (query.studentSubject) {
+    const course = await findCourse(ownerId, query.studentSubject);
+    filter.$or = [{ studentSubject: course._id }];
+    if (course.concept) filter.$or.push({ studentSubject: null, concept: course.concept });
+  }
   const [items, total] = await Promise.all([
-    StudentDocumentItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('concept', 'name'),
+    StudentDocumentItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
+      .populate([{ path: 'concept', select: 'name' }, { path: 'knowledgeNode', select: 'name level' }]),
     StudentDocumentItem.countDocuments(filter),
   ]);
   return { items, meta: buildMeta(page, limit, total) };
@@ -59,39 +67,95 @@ async function getOwned(id, requesterId) {
   return item;
 }
 
+async function findCourse(owner, id) {
+  const course = await StudentSubjectItem.findOne({ _id: id, owner, archivedAt: null });
+  if (!course) throw ApiError.notFound('Môn học không tồn tại', 'SUBJECT_NOT_FOUND');
+  return course;
+}
+
+async function validateNode(owner, subject, node) {
+  if (node && (!subject || !(await PersonalConcept.exists({ _id: node, owner, studentSubject: subject, status: 'active' })))) {
+    throw ApiError.badRequest('Kiến thức phải thuộc môn đã chọn', 'DOCUMENT_KNOWLEDGE_SCOPE');
+  }
+}
+
+function limitError() {
+  return ApiError.badRequest(`Tối đa ${STUDENT_DOCUMENT_MAX_PER_OWNER} tài liệu mỗi môn`, 'DOCUMENT_LIMIT_REACHED');
+}
+
+async function withQuotaSlot(owner, course, excludeId, save) {
+  const max = STUDENT_DOCUMENT_MAX_PER_OWNER;
+  const legacyCount = course.concept ? await StudentDocumentItem.countDocuments({
+    owner, studentSubject: null, concept: course.concept, status: 'active',
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }) : 0;
+  const activeSlots = await StudentDocumentItem.distinct('quotaSlot', { studentSubject: course._id, status: 'active' });
+  if (legacyCount + activeSlots.length >= max) throw limitError();
+  for (let slot = 1; slot <= max - legacyCount; slot += 1) {
+    if (activeSlots.includes(slot)) continue;
+    try {
+      return await save(slot);
+    } catch (error) {
+      if (error.code !== 11000 || !error.keyPattern?.quotaSlot) throw error;
+    }
+  }
+  throw limitError();
+}
+
 // `file` is the multer-saved file descriptor, already on disk by the time this runs
 // (see student-document.routes.js) — mirrors asset.service.create.
 async function create(ownerId, data, file) {
-  const activeCount = await StudentDocumentItem.countDocuments({ owner: ownerId, status: 'active' });
-  if (activeCount >= STUDENT_DOCUMENT_MAX_PER_OWNER) {
-    throw ApiError.badRequest(
-      `Tối đa ${STUDENT_DOCUMENT_MAX_PER_OWNER} tài liệu đang hoạt động`,
-      'DOCUMENT_LIMIT_REACHED',
-    );
-  }
-  return StudentDocumentItem.create({
+  const course = data.studentSubject ? await findCourse(ownerId, data.studentSubject) : null;
+  await validateNode(ownerId, course?._id, data.knowledgeNode);
+  const document = {
     owner: ownerId,
     title: data.title,
     documentRole: data.documentRole || 'SUPPLEMENT',
     description: data.description ?? '',
     tags: data.tags ? [...new Set(data.tags)] : [],
-    concept: data.concept || null,
+    concept: course ? course.concept : data.concept || null,
+    knowledgeNode: data.knowledgeNode || null,
+    important: data.important ?? false,
     fileUrl: `/uploads/student-documents/${file.filename}`,
     originalName: file.originalname,
     mimeType: file.mimetype,
     sizeBytes: file.size,
     createdBy: ownerId,
-  });
+  };
+  if (course) return withQuotaSlot(ownerId, course, null, (quotaSlot) =>
+    StudentDocumentItem.create({ ...document, studentSubject: course._id, quotaSlot }));
+
+  // Older upload clients use a catalog tag, or no tag at all.
+  const activeCount = await StudentDocumentItem.countDocuments({ owner: ownerId, status: 'active' });
+  if (activeCount >= STUDENT_DOCUMENT_MAX_PER_OWNER) throw limitError();
+  return StudentDocumentItem.create(document);
 }
 
 async function update(id, requesterId, data) {
   const item = await getOwned(id, requesterId);
+  if (item.status === 'removed') throw ApiError.notFound('Không tìm thấy tài liệu');
+  const course = data.studentSubject ? await findCourse(requesterId, data.studentSubject) : null;
+  if (course && item.studentSubject && String(item.studentSubject) !== String(course._id)) {
+    throw ApiError.badRequest('Không thể chuyển tài liệu đã gắn môn');
+  }
+  await validateNode(requesterId, course?._id ?? item.studentSubject, data.knowledgeNode);
   if (data.title !== undefined) item.title = data.title;
   if (data.documentRole !== undefined) item.documentRole = data.documentRole;
   if (data.description !== undefined) item.description = data.description;
   if (data.tags !== undefined) item.tags = [...new Set(data.tags)];
-  if (data.concept !== undefined) item.concept = data.concept || null;
+  if (data.important !== undefined) item.important = data.important;
+  if (data.knowledgeNode !== undefined) item.knowledgeNode = data.knowledgeNode;
+  if (data.concept !== undefined && !item.studentSubject) item.concept = data.concept || null;
   item.updatedBy = requesterId;
+  if (course && !item.studentSubject) {
+    item.studentSubject = course._id;
+    item.concept = course.concept;
+    await withQuotaSlot(requesterId, course, item._id, async (quotaSlot) => {
+      item.quotaSlot = quotaSlot;
+      await item.save();
+    });
+    return item;
+  }
   await item.save();
   return item;
 }
@@ -101,6 +165,7 @@ async function replaceVersion(id, requesterId, file) {
   const replaced = await StudentDocumentItem.findOneAndUpdate(
     { _id: id, owner: requesterId, status: 'active', fileUrl: item.fileUrl, updatedAt: item.updatedAt },
     {
+      $unset: { documentAi: 1 },
       $push: {
         versions: {
           originalName: item.originalName,

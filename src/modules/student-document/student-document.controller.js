@@ -3,6 +3,7 @@ const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./student-document.service');
 const fs = require('fs');
+const { downloadDocument, previewDocument } = require('../../shared/documentFiles');
 
 async function analyzeSavedFile(req, item) {
   // The upload is already saved. Keep it available for manual retry if processing fails.
@@ -24,9 +25,29 @@ const getCtrl = asyncHandler(async (req, res) => {
   return ok(res, item);
 });
 
+const downloadCtrl = asyncHandler(async (req, res, next) => {
+  const item = await service.getOwned(req.params.id, req.user.id);
+  if (item.status !== 'active') throw ApiError.notFound('Không tìm thấy tài liệu');
+  return downloadDocument(res, next, 'student-documents', item);
+});
+
+const previewCtrl = asyncHandler(async (req, res) => {
+  const item = await service.getOwned(req.params.id, req.user.id);
+  if (item.status !== 'active') throw ApiError.notFound('Không tìm thấy tài liệu');
+  return previewDocument(res, 'student-documents', item);
+});
+
 const createCtrl = asyncHandler(async (req, res) => {
   if (!req.file) throw ApiError.badRequest('Thiếu tệp tải lên', 'FILE_REQUIRED');
-  const item = await service.create(req.user.id, req.body, req.file);
+  let item;
+  try {
+    item = await service.create(req.user.id, req.body, req.file);
+  } catch (error) {
+    await fs.promises.unlink(req.file.path).catch((cleanupError) => {
+      req.log?.warn({ err: cleanupError }, 'Could not clean up rejected upload');
+    });
+    throw error;
+  }
   return created(res, await analyzeSavedFile(req, item), 'Đã tải lên tài liệu');
 });
 
@@ -59,4 +80,6 @@ const replaceVersionCtrl = asyncHandler(async (req, res) => {
   return ok(res, await analyzeSavedFile(req, item));
 });
 
-module.exports = { listCtrl, getCtrl, createCtrl, updateCtrl, removeCtrl, analyzeCtrl, replaceVersionCtrl };
+module.exports = {
+  listCtrl, getCtrl, downloadCtrl, previewCtrl, createCtrl, updateCtrl, removeCtrl, analyzeCtrl, replaceVersionCtrl,
+};

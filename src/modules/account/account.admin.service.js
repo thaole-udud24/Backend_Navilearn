@@ -10,7 +10,7 @@ const tokens = require('./account.token.service');
 const { toAdminUser } = require('./account.public');
 const { assertPassword } = require('./account.password.policy');
 const { revokeAllSessions } = require('./account.session.service');
-const { purgeUserData } = require('./account.purge');
+const { deletePermanently } = require('../data-retention/learning-deletion.service');
 const { toCsv } = require('./account.csv');
 
 const EXPORT_LIMIT = 5000;
@@ -187,15 +187,13 @@ async function remove(actor, id) {
     throw ApiError.badRequest('Bạn không thể tự xóa tài khoản của mình', 'CANNOT_DELETE_SELF');
   await assertNotLastAdmin(user);
   // An ADMIN's records (question bank, concepts...) are shared content and must survive; only students own personal data.
-  const purged = user.role === ROLES.STUDENT ? await purgeUserData(user.id) : {};
-  await revokeAllSessions(user.id);
-  await user.deleteOne();
+  await deletePermanently('account', user.id, user.id);
   await audit.record({
     actorId: actor.id,
     action: 'user.delete',
     targetType: 'user',
     targetId: id,
-    meta: { email: user.email, role: user.role, purged },
+    meta: { role: user.role },
     ip: actor.ip,
   });
 }
