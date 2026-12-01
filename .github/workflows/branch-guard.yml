@@ -1,0 +1,108 @@
+name: Branch & Author Guard
+
+on:
+  pull_request_target:
+    branches: [main, development]
+    types: [opened, synchronize, reopened, edited]
+  create:
+  push:
+    branches: [main, development]
+
+jobs:
+  guard:
+    name: guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch rules, release flow, and restricted accounts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const OWNER_LOGIN = 'thaole-udud24';
+            const OWNER_EMAIL = 'lethithao.ptit@gmail.com';
+            const RESTRICTED_LOGINS = ['toandien2007'];
+            const RESTRICTED_EMAILS = ['toandien.ptit@gmail.com'];
+            const BRANCH_REGEX = /^(feature|fix|refactor|chore)\/[A-Za-z0-9._-]+$/;
+
+            const actor = (context.actor || '').toLowerCase();
+
+            // 1. Kiem tra tao nhanh sai quy tac GIT_RULES.md
+            if (context.eventName === 'create' && context.payload.ref_type === 'branch') {
+              const ref = context.payload.ref || '';
+              if (!['main', 'development'].includes(ref) && !BRANCH_REGEX.test(ref)) {
+                core.setFailed(
+                  `Ten nhanh '${ref}' vi pham GIT_RULES.md. Bat buoc dang: (feature|fix|refactor|chore)/<ticket-id>-<mo-ta>`
+                );
+                return;
+              }
+            }
+
+            // 2. Kiem tra push truc tiep len main / development
+            if (context.eventName === 'push') {
+              const ref = context.payload.ref || '';
+              const pusherEmail = (context.payload.pusher?.email || '').toLowerCase();
+              const commits = context.payload.commits || [];
+
+              // Khong cho ToanDien2007 push truc tiep len main hoac development
+              if (RESTRICTED_LOGINS.includes(actor) || RESTRICTED_EMAILS.includes(pusherEmail)) {
+                core.setFailed(`Tai khoan ${context.actor} khong duoc phep push truc tiep len ${ref}.`);
+                return;
+              }
+
+              // Chi chu repo moi duoc phep tac dong len main
+              if (ref === 'refs/heads/main' && actor !== OWNER_LOGIN && pusherEmail !== OWNER_EMAIL) {
+                core.setFailed(`Chi chu repo (${OWNER_LOGIN} / ${OWNER_EMAIL}) moi duoc phep tac dong len main.`);
+                return;
+              }
+
+              if (ref === 'refs/heads/main') {
+                for (const c of commits) {
+                  const ae = (c.author?.email || '').toLowerCase();
+                  const ce = (c.committer?.email || '').toLowerCase();
+                  if (RESTRICTED_EMAILS.includes(ae) || RESTRICTED_EMAILS.includes(ce)) {
+                    // Chi cho phep neu commit di qua merge tu development boi chu repo
+                    if (actor !== OWNER_LOGIN) {
+                      core.setFailed(`Tai khoan bi han che khong duoc push/merge truc tiep len main.`);
+                      return;
+                    }
+                  }
+                }
+              }
+            }
+
+            // 3. Kiem tra Pull Request vao main & development
+            if (context.eventName === 'pull_request_target') {
+              const pr = context.payload.pull_request;
+              const base = pr.base.ref;
+              const head = pr.head.ref;
+              const prAuthor = (pr.user?.login || '').toLowerCase();
+              const sender = (context.payload.sender?.login || '').toLowerCase();
+
+              // Vao main: BAT BUOC tu development va chi chu repo duoc mo/cap nhat
+              if (base === 'main') {
+                if (RESTRICTED_LOGINS.includes(prAuthor) || RESTRICTED_LOGINS.includes(sender)) {
+                  core.setFailed(`Tai khoan ${pr.user?.login} khong duoc phep mo hoac cap nhat PR vao 'main'.`);
+                  return;
+                }
+                if (head !== 'development') {
+                  core.setFailed(`PR vao 'main' BAT BUOC phai tu nhanh 'development' (hien tai: '${head}'). Khong duoc merge tat!`);
+                  return;
+                }
+                if (prAuthor !== OWNER_LOGIN || sender !== OWNER_LOGIN) {
+                  core.setFailed(`Chi chu repo (${OWNER_LOGIN}) moi duoc phep mo/cap nhat PR vao 'main'.`);
+                  return;
+                }
+              }
+
+              // Vao development: cho phep dev (ke ca ToanDien2007) mo PR tu nhanh dung quy tac GIT_RULES.md,
+              // nhung khong duoc phep mo PR tu main hay nhanh sai ten
+              if (base === 'development') {
+                if (!BRANCH_REGEX.test(head)) {
+                  core.setFailed(
+                    `Nhanh '${head}' vi pham quy tac dat ten trong GIT_RULES.md: (feature|fix|refactor|chore)/<ticket-id>-<mo-ta>`
+                  );
+                  return;
+                }
+              }
+            }
+
+            core.info('Branch & Author Guard passed.');
