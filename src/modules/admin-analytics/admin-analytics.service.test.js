@@ -15,6 +15,7 @@ jest.mock('../admin-report/admin-report.model', () => ({ countDocuments: jest.fn
 jest.mock('../ai-assist/ai-assist.model', () => ({ countDocuments: jest.fn() }));
 jest.mock('../question-bank/question-issue-report.model', () => ({ countDocuments: jest.fn() }));
 jest.mock('./admin-analytics.model', () => ({ create: jest.fn() }));
+jest.mock('./risk-snapshot.service', () => ({ getRiskHistory: jest.fn() }));
 jest.mock('../../shared/audit-log', () => ({ record: jest.fn() }));
 
 const mongoose = require('mongoose');
@@ -30,6 +31,7 @@ const Feedback = require('../admin-report/admin-report.model');
 const AiAssist = require('../ai-assist/ai-assist.model');
 const QuestionIssue = require('../question-bank/question-issue-report.model');
 const SavedReport = require('./admin-analytics.model');
+const riskHistory = require('./risk-snapshot.service');
 const service = require('./admin-analytics.service');
 
 const subjectId = '64b000000000000000000011';
@@ -55,6 +57,7 @@ describe('BE-ARP live admin statistics', () => {
     Feedback.countDocuments.mockResolvedValue(1);
     AiAssist.countDocuments.mockResolvedValue(2);
     QuestionIssue.countDocuments.mockResolvedValue(3);
+    riskHistory.getRiskHistory.mockResolvedValue({ firstRecordedDay: null, latest: null, days: [], byTypeStudentDays: {}, partialDays: 0 });
   });
 
   it('uses descendant concepts for subject statistics and marks current/global metrics honestly', async () => {

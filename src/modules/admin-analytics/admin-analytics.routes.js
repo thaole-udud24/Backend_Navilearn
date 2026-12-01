@@ -7,12 +7,14 @@ const { ok, created, noContent } = require('../../utils/response');
 const { ROLES } = require('../../shared/roles');
 const service = require('./admin-analytics.service');
 const { toExcel, toPdf } = require('./admin-analytics.export');
-const { rangeSchema, comparisonSchema, createSchema, listSchema, idSchema, exportSchema } = require('./admin-analytics.validation');
+const { getRiskHistory } = require('./risk-snapshot.service');
+const { rangeSchema, riskRangeSchema, comparisonSchema, createSchema, listSchema, idSchema, exportSchema } = require('./admin-analytics.validation');
 
 const router = express.Router();
 router.use(authenticate, authorize(ROLES.ADMIN));
 
 router.get('/subjects', asyncHandler(async (_req, res) => ok(res, await service.listSubjects())));
+router.get('/risk', validate(riskRangeSchema, 'query'), asyncHandler(async (req, res) => ok(res, await getRiskHistory(req.query))));
 router.get('/snapshot', validate(rangeSchema, 'query'), asyncHandler(async (req, res) => ok(res, await service.getSnapshot(req.query))));
 router.get('/compare', validate(comparisonSchema, 'query'), asyncHandler(async (req, res) => ok(res, await service.compare(req.query))));
 router.get('/reports', validate(listSchema, 'query'), asyncHandler(async (req, res) => {

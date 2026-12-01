@@ -36,4 +36,13 @@ describe('BE-ARP-11/12 exports', () => {
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
     expect(buffer.length).toBeGreaterThan(5000);
   });
+
+  it('includes recorded risk groups in new saved reports', async () => {
+    const withRisk = { ...report, snapshot: { ...report.snapshot,
+      risk: { firstRecordedDay: '2026-11-01', latest: { atRiskStudents: 3 }, partialDays: 0,
+        byTypeStudentDays: { mastery: 5 } } } };
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await toExcel(withRisk));
+    expect(workbook.getWorksheet('Rủi ro học tập').getCell('B9').value).toBe(5);
+  });
 });
