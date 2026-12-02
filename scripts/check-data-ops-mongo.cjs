@@ -38,7 +38,20 @@ async function main() {
   const tampered = await service.checkIntegrity({ page: 1, limit: 20 });
   if (tampered.backups.find((item) => item.id === backup.id)?.valid) throw new Error('Tampered backup was accepted');
   await fs.writeFile(backupFile, encrypted);
-  const result = await service.restoreBackup(backup.id, new mongoose.Types.ObjectId());
+  const attempts = await Promise.allSettled([
+    service.restoreBackup(backup.id, new mongoose.Types.ObjectId()),
+    service.restoreBackup(backup.id, new mongoose.Types.ObjectId()),
+  ]);
+  const completed = attempts.filter((attempt) => attempt.status === 'fulfilled');
+  const conflicts = attempts.filter((attempt) => attempt.status === 'rejected'
+    && attempt.reason.code === 'RESTORE_TARGET_EXISTS');
+  if (completed.length !== 1 || conflicts.length !== 1) {
+    const outcomes = attempts.map((attempt) => attempt.status === 'fulfilled'
+      ? 'restored'
+      : `${attempt.reason.code ?? 'error'}: ${attempt.reason.message}`);
+    throw new Error(`Expected one restored backup and one conflict, got ${outcomes.join(' / ')}`);
+  }
+  const result = completed[0].value;
   const restored = await mongoose.connection.client.db(result.targetDatabase)
     .collection('sample_records').findOne({ title: 'restore smoke' });
   if (!restored || restored.at.toISOString() !== '2026-01-02T00:00:00.000Z') {
@@ -51,7 +64,7 @@ async function main() {
   }
   const restoredFile = await fs.readFile(path.join(result.targetUploadDir, 'avatars', 'sample.txt'), 'utf8');
   if (restoredFile !== 'uploaded file') throw new Error('Restored upload differs from source');
-  console.log('Backup, checksum and isolated restore passed');
+  console.log('Backup, checksum and isolation between concurrent restores passed');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(async () => {

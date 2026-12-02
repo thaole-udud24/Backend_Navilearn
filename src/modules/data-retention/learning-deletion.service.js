@@ -29,7 +29,14 @@ async function unlinkUpload(root, folder, url) {
 
 async function purgeDocuments(db, root, filter) {
   const docs = collection(db, StudentDocument);
-  for await (const doc of docs.find(filter, { projection: { owner: 1, fileUrl: 1, versions: 1 } })) {
+  for await (const candidate of docs.find(filter, { projection: { owner: 1 } })) {
+    // A replacement either commits before this update and is included below, or sees an inactive row.
+    const doc = await docs.findOneAndUpdate(
+      { ...filter, _id: candidate._id, owner: candidate.owner },
+      { $set: { status: 'removed' } },
+      { returnDocument: 'before', projection: { owner: 1, fileUrl: 1, versions: 1 } },
+    );
+    if (!doc) continue;
     const urls = [doc.fileUrl, ...(doc.versions ?? []).map((version) => version.fileUrl)];
     await Promise.all(urls.map((url) => unlinkUpload(root, 'student-documents', url)));
     await Promise.all([
@@ -66,7 +73,11 @@ async function purgeSubject(db, root, { target, owner }) {
   const subjects = collection(db, StudentSubject);
   const subject = await subjects.findOne({ _id: target, owner });
   if (!subject) return;
-  const concepts = await descendants(db, subject.concept);
+  // Legacy duplicate enrollments share catalog-level learning data. Keep it for the surviving entry.
+  const sibling = subject.concept && await subjects.findOne({
+    _id: { $ne: target }, owner, concept: subject.concept, deletedAt: null,
+  }, { projection: { _id: 1 } });
+  const concepts = sibling ? [] : await descendants(db, subject.concept);
   const docLinks = [{ studentSubject: target }];
   if (concepts.length) docLinks.push({ studentSubject: null, concept: { $in: concepts } });
   await purgeDocuments(db, root, { owner, $or: docLinks });
