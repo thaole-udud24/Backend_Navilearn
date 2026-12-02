@@ -75,9 +75,8 @@ const updateNodeSchema = z
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'Không có thay đổi nào');
 
 const treeQuerySchema = z.object({ includeArchived: boolQuery.optional(), examFocus: boolQuery.optional() });
-const searchQuerySchema = z.object({
+const searchQuerySchema = treeQuerySchema.extend({
   q: z.string().trim().min(1, 'Nhập từ khóa').max(100),
-  includeArchived: boolQuery.optional(),
 });
 const applyTemplateSchema = z.object({ conceptId: objectId.optional() });
 
