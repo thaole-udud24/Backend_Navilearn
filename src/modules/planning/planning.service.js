@@ -199,7 +199,8 @@ const effectiveStatus = (s, now) => (s.status === 'planned' && s.startAt < now ?
 async function listSessions(ownerId, { from, to, status, subjectId }, now = new Date(), requester) {
   const subjectIds = await resolveSubjectConceptIds(subjectId, requester);
   const allowedSet = subjectIds ? new Set(subjectIds.map(String)) : null;
-  const plans = await PlanningItem.find({ owner: ownerId, status: 'active' });
+  // `paused` plans (paused/closed goal) stay in the calendar and history; they are never auto-missed.
+  const plans = await PlanningItem.find({ owner: ownerId, status: { $in: ['active', 'paused'] } });
   await syncMissedSessions(plans);
   await syncMissedSessions(plans, now);
   return plans
@@ -642,6 +643,12 @@ async function activateDraftGoal(ownerId, goalId, finalData) {
 }
 
 // v2.1 §14.5.6: Tạm dừng · Tiếp tục · Đóng · Lưu trữ mục tiêu ôn thi
+// A goal's plans follow its lifecycle: pause/close/archive freeze them, resume re-opens them.
+const setGoalPlansStatus = (goal, requester, from, to) =>
+  PlanningItem.updateMany(
+    { owner: requester.id, goal: goal._id, status: from },
+    { status: to, updatedBy: requester.id },
+  );
 async function pauseGoal(id, requester, { reason } = {}) {
   const goal = await getOwnedGoal(id, requester);
   if (goal.status !== 'active') {
@@ -653,10 +660,7 @@ async function pauseGoal(id, requester, { reason } = {}) {
   goal.updatedBy = requester.id;
   await goal.save();
   // Pause linked active plans so rest days while paused do not mark sessions as missed.
-  await PlanningItem.updateMany(
-    { owner: requester.id, goal: goal._id, status: 'active' },
-    { status: 'paused', updatedBy: requester.id },
-  );
+  await setGoalPlansStatus(goal, requester, 'active', 'paused');
   return goal;
 }
 
@@ -668,10 +672,7 @@ async function resumeGoal(id, requester) {
   goal.status = 'active';
   goal.updatedBy = requester.id;
   await goal.save();
-  await PlanningItem.updateMany(
-    { owner: requester.id, goal: goal._id, status: 'paused' },
-    { status: 'active', updatedBy: requester.id },
-  );
+  await setGoalPlansStatus(goal, requester, 'paused', 'active');
   const { start: todayStart } = dayRange(new Date());
   const linkedPlans = await PlanningItem.find({ owner: requester.id, goal: goal._id, status: 'active' });
   const missedCount = linkedPlans.reduce(
@@ -697,6 +698,7 @@ async function closeGoal(id, requester, { examResultScore, closingNote } = {}) {
   if (closingNote !== undefined) goal.closingNote = closingNote;
   goal.updatedBy = requester.id;
   await goal.save();
+  await setGoalPlansStatus(goal, requester, 'active', 'paused');
   return goal;
 }
 
@@ -706,6 +708,7 @@ async function archiveGoal(id, requester) {
   goal.closedAt = goal.closedAt ?? new Date();
   goal.updatedBy = requester.id;
   await goal.save();
+  await setGoalPlansStatus(goal, requester, 'active', 'paused');
   return goal;
 }
 
