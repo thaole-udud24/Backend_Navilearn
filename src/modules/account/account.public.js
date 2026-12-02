@@ -4,6 +4,7 @@ const toPublicUser = (user) => ({
   fullName: user.fullName,
   role: user.role,
   avatarUrl: user.avatarUrl || null,
+  googleLinked: Boolean(user.googleSubject),
 });
 
 const toProfile = (user) => ({

@@ -6,6 +6,8 @@ jest.mock('./ai-config.service', () => ({ testCurrentConfig: jest.fn() }));
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+jest.mock('../../shared/access-session');
+
 const app = require('../../app');
 const service = require('./ai-config.service');
 

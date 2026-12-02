@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { isObjectIdOrHexString } = require('mongoose');
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
 const Session = require('./account.session.model');
@@ -24,6 +25,13 @@ function signRefresh(user, sid) {
 }
 
 const MAX_SESSIONS_PER_USER = 5;
+
+async function assertActiveSession(userId, sid) {
+  const session = typeof sid === 'string' && /^[\da-f]{24}$/i.test(sid) && await Session.exists({
+    _id: sid, user: userId, expiresAt: { $gt: new Date() },
+  });
+  if (!session) throw ApiError.unauthorized('Session not found');
+}
 
 /** BIZ-ACC-03: only the 5 most recent sessions are kept per user — drop the rest on new login. */
 async function pruneOldSessions(userId) {
@@ -58,12 +66,14 @@ async function rotateSession(refreshToken, loadUser) {
   } catch (err) {
     throw ApiError.unauthorized('Invalid or expired refresh token');
   }
-  const session = payload.sid ? await Session.findById(payload.sid) : null;
+  const session = isObjectIdOrHexString(payload.sid) && isObjectIdOrHexString(payload.sub)
+    ? await Session.findOne({ _id: payload.sid, user: payload.sub, expiresAt: { $gt: new Date() } })
+    : null;
   if (!session || !safeEqual(session.tokenHash, sha256(refreshToken))) {
     throw ApiError.unauthorized('Session not found');
   }
   const user = await loadUser(payload.sub);
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || !user.emailVerified || user.role !== payload.role) {
     await session.deleteOne();
     throw ApiError.unauthorized('Session not found');
   }
@@ -77,11 +87,14 @@ async function rotateSession(refreshToken, loadUser) {
 
 /** Ends the session a refresh token belongs to. Silently ignores unknown/expired tokens (idempotent logout). */
 async function endSessionByRefreshToken(refreshToken) {
+  let payload;
   try {
-    const payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET);
-    if (payload.sid) await Session.deleteOne({ _id: payload.sid, user: payload.sub });
+    payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET);
   } catch (err) {
-    // already invalid — nothing to end
+    return;
+  }
+  if (isObjectIdOrHexString(payload.sid) && isObjectIdOrHexString(payload.sub)) {
+    await Session.deleteOne({ _id: payload.sid, user: payload.sub });
   }
 }
 
@@ -89,4 +102,4 @@ async function endSessionByRefreshToken(refreshToken) {
 const revokeAllSessions = (userId, exceptSid = null) =>
   Session.deleteMany({ user: userId, ...(exceptSid ? { _id: { $ne: exceptSid } } : {}) });
 
-module.exports = { createSession, rotateSession, endSessionByRefreshToken, revokeAllSessions };
+module.exports = { createSession, rotateSession, endSessionByRefreshToken, revokeAllSessions, assertActiveSession };

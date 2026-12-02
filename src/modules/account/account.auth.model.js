@@ -8,6 +8,7 @@ const userSchema = new mongoose.Schema(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
+    googleSubject: { type: String },
     fullName: { type: String, required: true, trim: true },
     role: { type: String, enum: Object.values(ROLES), default: ROLES.STUDENT },
 
@@ -62,5 +63,9 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1, isActive: 1 });
+userSchema.index({ googleSubject: 1 }, {
+  unique: true,
+  partialFilterExpression: { googleSubject: { $type: 'string' } },
+});
 
 module.exports = mongoose.model('User', userSchema);

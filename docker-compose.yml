@@ -30,7 +30,10 @@ services:
       - mongo
 
   frontend:
-    build: ../frontend_navilearn
+    build:
+      context: ../frontend_navilearn
+      args:
+        VITE_GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
     container_name: navilearn-frontend
     ports:
       - "3000:80"

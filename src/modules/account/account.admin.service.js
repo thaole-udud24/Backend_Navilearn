@@ -15,6 +15,7 @@ const { toCsv } = require('./account.csv');
 
 const EXPORT_LIMIT = 5000;
 const RESET_LINK_MINUTES = 60;
+const emailExists = () => ApiError.conflict('Email already registered', 'EMAIL_EXISTS');
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -86,15 +87,21 @@ async function getById(id) {
 
 /** BIZ-ACC-05: new account is Active straight away (the ADMIN vouches for the email). */
 async function create(actor, { email, fullName, role, password }) {
-  if (await User.findOne({ email })) throw ApiError.conflict('Email already registered', 'EMAIL_EXISTS');
+  if (await User.findOne({ email })) throw emailExists();
   assertPassword(password, { email, fullName });
-  const user = await User.create({
-    email,
-    fullName,
-    role,
-    passwordHash: await bcrypt.hash(password, 10),
-    emailVerified: true,
-  });
+  let user;
+  try {
+    user = await User.create({
+      email,
+      fullName,
+      role,
+      passwordHash: await bcrypt.hash(password, 10),
+      emailVerified: true,
+    });
+  } catch (error) {
+    if (error?.code === 11000) throw emailExists();
+    throw error;
+  }
   await audit.record({
     actorId: actor.id,
     action: 'user.create',
@@ -108,23 +115,35 @@ async function create(actor, { email, fullName, role, password }) {
 
 /** BIZ-ACC-07 */
 async function update(actor, id, data) {
-  const user = await loadUser(id);
+  let user = await loadUser(id);
   const before = { email: user.email, fullName: user.fullName, role: user.role };
-
-  if (data.email && data.email !== user.email) {
-    if (await User.findOne({ email: data.email, _id: { $ne: user.id } })) {
-      throw ApiError.conflict('Email already registered', 'EMAIL_EXISTS');
-    }
-    user.email = data.email;
-  }
-  if (data.fullName) user.fullName = data.fullName;
-
+  const emailChanged = data.email && data.email !== user.email;
   const roleChanged = data.role && data.role !== user.role;
-  if (roleChanged) {
-    await assertNotLastAdmin(user); // demoting the last admin
-    user.role = data.role;
+
+  if (emailChanged && await User.findOne({ email: data.email, _id: { $ne: user.id } })) throw emailExists();
+  if (roleChanged) await assertNotLastAdmin(user);
+
+  if (emailChanged) {
+    // Write both changes together so a Google link racing this update cannot survive the old email.
+    const changes = { email: data.email };
+    if (data.fullName) changes.fullName = data.fullName;
+    if (roleChanged) changes.role = data.role;
+    try {
+      user = await User.findOneAndUpdate(
+        { _id: id, email: before.email, role: before.role },
+        { $set: changes, $unset: { googleSubject: '' } },
+        { new: true, runValidators: true },
+      );
+    } catch (error) {
+      if (error?.code === 11000) throw emailExists();
+      throw error;
+    }
+    if (!user) throw ApiError.conflict('User changed while editing. Please try again.', 'ACCOUNT_CHANGED');
+  } else {
+    if (data.fullName) user.fullName = data.fullName;
+    if (roleChanged) user.role = data.role;
+    await user.save();
   }
-  await user.save();
   // Tokens carry the role, so a role change must force a fresh login.
   if (roleChanged) await revokeAllSessions(user.id);
 

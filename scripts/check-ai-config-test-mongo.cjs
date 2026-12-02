@@ -5,7 +5,6 @@ process.env.GEMINI_API_KEY = 'local-smoke-test-key';
 const dns = require('dns');
 const { randomBytes } = require('crypto');
 const assert = require('assert/strict');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const request = require('supertest');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
@@ -19,6 +18,7 @@ GoogleGenerativeAI.prototype.getGenerativeModel = function getGenerativeModel(op
 const app = require('../src/app');
 const AiServiceSettings = require('../src/modules/ai-config/ai-config.settings.model');
 const { AuditLog } = require('../src/shared/audit-log');
+const { seedSmokeAccount } = require('./smoke-account.cjs');
 
 const dbName = `aic4_t_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 if (!process.env.MONGODB_URI || !process.env.JWT_ACCESS_SECRET) {
@@ -39,11 +39,7 @@ async function main() {
       features: { qa: true },
     });
 
-    const adminId = new mongoose.Types.ObjectId();
-    const token = jwt.sign(
-      { sub: String(adminId), role: 'admin', sid: 'aic4-smoke' },
-      process.env.JWT_ACCESS_SECRET,
-    );
+    const { accessToken: token } = await seedSmokeAccount('admin');
     const url = '/api/v1/ai-config-items/current/test';
     const success = await request(app)
       .post(url)

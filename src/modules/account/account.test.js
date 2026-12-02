@@ -4,11 +4,16 @@ process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test_refresh
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+jest.mock('../../shared/access-session');
+
 const app = require('../../app');
 const { checkPassword } = require('./account.password.policy');
 const { toCsv, escapeCell } = require('./account.csv');
 const { generateOtp, sha256, safeEqual } = require('./account.crypto');
 const { toAdminUser } = require('./account.public');
+const User = require('./account.auth.model');
+const otpTokens = require('./account.token.service');
+const sessions = require('./account.session.service');
 
 describe('password policy (BR-49)', () => {
   it('rejects passwords shorter than 8 and longer than 64 characters', () => {
@@ -94,6 +99,27 @@ describe('auth routes validation (no database needed)', () => {
       .send({ password: 'a long enough passphrase' });
     expect(res.status).toBe(400);
   });
+});
+
+it('does not issue a session when a previously issued email OTP belongs to a locked account', async () => {
+  const email = 'locked@example.com';
+  const id = '64b000000000000000000001';
+  const findUser = jest.spyOn(User, 'findOne').mockResolvedValue({ id, email, isActive: false });
+  const update = jest.spyOn(User, 'findOneAndUpdate').mockResolvedValue(null);
+  const consume = jest.spyOn(otpTokens, 'consumeOtp').mockResolvedValue(undefined);
+  const issueSession = jest.spyOn(sessions, 'createSession');
+  try {
+    const response = await request(app).post('/api/v1/auth/verify-email').send({ email, otp: '123456' });
+    expect(response.status).toBe(403);
+    expect(update).toHaveBeenCalledWith(
+      { _id: id, email, isActive: true, emailVerified: { $ne: true } },
+      { $set: { emailVerified: true } },
+      { new: true },
+    );
+    expect(issueSession).not.toHaveBeenCalled();
+  } finally {
+    [findUser, update, consume, issueSession].forEach((mock) => mock.mockRestore());
+  }
 });
 
 // N14 "Nhắc học": giờ nhắc + ngày nghỉ mặc định, both optional (student-level DEFAULTS only).

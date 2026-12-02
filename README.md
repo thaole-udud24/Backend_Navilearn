@@ -30,6 +30,21 @@ docker compose up --build
 - Thiếu `.env` → container backend vẫn chạy nhưng crash với lỗi `Invalid environment variables: ...` — quay lại bước `cp .env.example .env`.
 - Lệnh có thể là `docker-compose` (bản cũ, gạch ngang) hoặc `docker compose` (bản mới trong Docker Desktop) tuỳ máy.
 
+## Đăng nhập bằng Google
+
+Tạo OAuth client loại **Web application** trong Google Auth Platform. Thêm địa chỉ
+frontend vào **Authorized JavaScript origins**. Khi chạy Vite mặc định, thêm
+`http://localhost` và `http://localhost:5173`. Với Docker Compose, dùng thêm
+`http://localhost:3000`. [Hướng dẫn của Google](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+
+Điền cùng một Client ID vào `GOOGLE_CLIENT_ID` trong `.env` backend và
+`VITE_GOOGLE_CLIENT_ID` trong `.env` frontend, rồi khởi động lại hai ứng dụng.
+Docker Compose truyền Client ID từ `.env` backend cho frontend khi build. Luồng
+popup chỉ dùng Client ID.
+
+Tài khoản mới tạo qua Google có vai trò sinh viên. Nếu đã có tài khoản NaviLearn,
+đăng nhập bằng email và mật khẩu rồi đến mục **Liên kết tài khoản Google** trong **Hồ sơ**.
+
 ## Sao lưu dữ liệu quản trị
 
 Các API `/api/v1/data-ops/*` chỉ cho Admin. Để tạo và khôi phục bản sao, đặt

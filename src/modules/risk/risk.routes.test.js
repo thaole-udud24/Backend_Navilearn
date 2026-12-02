@@ -6,6 +6,8 @@ jest.mock('./risk.service', () => ({ listWarnings: jest.fn(), dismiss: jest.fn()
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+jest.mock('../../shared/access-session');
+
 const app = require('../../app');
 const service = require('./risk.service');
 
