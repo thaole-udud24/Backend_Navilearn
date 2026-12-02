@@ -12,6 +12,11 @@ const {
   featureParamsSchema,
   toggleFeatureSchema,
   testCurrentConfigSchema,
+  analyticsQuerySchema,
+  reportQuerySchema,
+  resolveReportSchema,
+  reindexSchema,
+  reportIdParamsSchema,
 } = require('./ai-config.validation');
 const ctrl = require('./ai-config.controller');
 
@@ -40,6 +45,13 @@ router.post(
   validate(testCurrentConfigSchema),
   ctrl.testCurrentConfigCtrl,
 );
+router.get('/usage', authorize(ROLES.ADMIN), validate(analyticsQuerySchema, 'query'), ctrl.usageCtrl);
+router.get('/help-distribution', authorize(ROLES.ADMIN), validate(analyticsQuerySchema, 'query'), ctrl.helpDistributionCtrl);
+router.get('/reports', authorize(ROLES.ADMIN), validate(reportQuerySchema, 'query'), ctrl.reportsCtrl);
+router.patch('/reports/:id/resolve', authorize(ROLES.ADMIN), validate(reportIdParamsSchema, 'params'),
+  validate(resolveReportSchema), ctrl.resolveReportCtrl);
+router.get('/service-status', authorize(ROLES.ADMIN), ctrl.serviceStatusCtrl);
+router.post('/reindex', authorize(ROLES.ADMIN), validate(reindexSchema), ctrl.reindexCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.patch(
   '/:id/status',

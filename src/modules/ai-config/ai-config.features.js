@@ -10,6 +10,7 @@ const FEATURE_KEYS = Object.freeze([
   'generate_template',
   'knowledge_proposal',
   'grade_essay',
+  'doc_analysis',
 ]);
 
 module.exports = { FEATURE_KEYS };

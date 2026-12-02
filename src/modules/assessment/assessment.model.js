@@ -68,5 +68,6 @@ assessmentSchema.plugin(softDeletePlugin);
 assessmentSchema.plugin(auditPlugin);
 assessmentSchema.index({ owner: 1, createdAt: -1 });
 assessmentSchema.index({ owner: 1, concept: 1 });
+assessmentSchema.index({ status: 1, submittedAt: -1 });
 
 module.exports = mongoose.model('AssessmentItem', assessmentSchema);

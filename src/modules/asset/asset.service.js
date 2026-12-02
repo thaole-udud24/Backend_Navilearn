@@ -37,6 +37,14 @@ async function getById(id) {
   return item;
 }
 
+async function getReadable(id, requester) {
+  const item = await getById(id);
+  if (requester.role === 'student' && (item.status !== 'active' || !item.studentVisible)) {
+    throw ApiError.notFound('Asset not found');
+  }
+  return item;
+}
+
 // `file` is the multer-saved file descriptor — already on disk under ASSET_DIR by the time this
 // runs (see asset.routes.js); stored here as-is since there is no OCR/text-extraction step yet.
 async function create(requesterId, data, file) {
@@ -107,4 +115,4 @@ async function bulkImport(requesterId, files, { concept, manifest = [] }) {
   };
 }
 
-module.exports = { list, getById, create, remove, update, bulkImport };
+module.exports = { list, getById, getReadable, create, remove, update, bulkImport };

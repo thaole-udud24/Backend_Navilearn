@@ -4,8 +4,12 @@ const auditPlugin = require('../../plugins/audit.plugin');
 
 const sourceSchema = new mongoose.Schema(
   {
-    concept: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept', required: true },
+    concept: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept' },
     label: { type: String, trim: true, maxlength: 200, default: '' },
+    type: { type: String, enum: ['personal', 'shared'] },
+    documentId: mongoose.Schema.Types.ObjectId,
+    ordinal: Number,
+    citationIndex: Number,
   },
   { _id: false },
 );
@@ -40,6 +44,10 @@ const aiAssistLogSchema = new mongoose.Schema(
     reported: { type: Boolean, default: false },
     reportReason: { type: String, trim: true, maxlength: 1000, default: '' },
     reportedAt: { type: Date, default: null },
+    reportStatus: { type: String, enum: ['open', 'resolved'], default: 'open' },
+    resolutionNote: { type: String, trim: true, maxlength: 1000, default: '' },
+    resolvedAt: { type: Date, default: null },
+    resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true },
 );
@@ -47,5 +55,6 @@ const aiAssistLogSchema = new mongoose.Schema(
 aiAssistLogSchema.plugin(softDeletePlugin);
 aiAssistLogSchema.plugin(auditPlugin);
 aiAssistLogSchema.index({ owner: 1, createdAt: -1 });
+aiAssistLogSchema.index({ reported: 1, reportStatus: 1, reportedAt: -1 });
 
 module.exports = mongoose.model('AiAssistItem', aiAssistLogSchema);

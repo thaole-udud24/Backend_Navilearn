@@ -632,7 +632,7 @@ describe('planning sessions (PLN-02)', () => {
     it('lists sessions sorted by start; a past planned session shows as missed', async () => {
       const r = await service.listSessions('u1', {}, now);
       expect(r.map((x) => [x.id, x.status])).toEqual([['s3', 'done'], ['s2', 'missed'], ['s4', 'cancelled'], ['s1', 'planned']]);
-      expect(Plan.find).toHaveBeenCalledWith({ owner: 'u1', status: 'active' });
+      expect(Plan.find).toHaveBeenCalledWith({ owner: 'u1', status: { $in: ['active', 'paused'] } });
     });
 
     it('filters by window (to exclusive) and by status', async () => {
@@ -700,6 +700,29 @@ describe('planning sessions (PLN-02)', () => {
   describe('goal lifecycle (pause / resume / close / archive)', () => {
     const PlanningGoal = require('./planning.goal.model');
 
+    it('soft-deletes a legacy goal without saving its old 0–100 target score', async () => {
+      const softDelete = jest.fn().mockRejectedValue(new Error('Legacy score exceeds max'));
+      PlanningGoal.findById.mockResolvedValue({ _id: 'g1', owner: 'u1', targetScore: 100, softDelete });
+      PlanningGoal.updateOne.mockResolvedValue({ matchedCount: 1 });
+
+      await service.removeGoal('g1', { id: 'u1' });
+
+      expect(softDelete).not.toHaveBeenCalled();
+      expect(PlanningGoal.updateOne).toHaveBeenCalledWith(
+        { _id: 'g1', owner: 'u1', deletedAt: null },
+        { $set: { deletedAt: expect.any(Date) } },
+        { runValidators: true },
+      );
+    });
+
+    it('rejects deleting another student’s goal without writing to the database', async () => {
+      PlanningGoal.updateOne.mockClear();
+      PlanningGoal.findById.mockResolvedValue({ _id: 'g1', owner: 'u2' });
+
+      await expect(service.removeGoal('g1', { id: 'u1' })).rejects.toMatchObject({ status: 403 });
+      expect(PlanningGoal.updateOne).not.toHaveBeenCalled();
+    });
+
     it('pauses an active goal and resumes a paused goal', async () => {
       const goal = { _id: 'g1', owner: 'u1', status: 'active', save: jest.fn() };
       PlanningGoal.findById.mockResolvedValue(goal);
@@ -723,21 +746,31 @@ describe('planning sessions (PLN-02)', () => {
     it('closes an active goal with examResultScore and closingNote', async () => {
       const goal = { _id: 'g1', owner: 'u1', status: 'active', save: jest.fn() };
       PlanningGoal.findById.mockResolvedValue(goal);
+      Plan.updateMany.mockClear();
 
       await service.closeGoal('g1', { id: 'u1' }, { examResultScore: 8.5, closingNote: 'Đạt mục tiêu' });
       expect(goal.status).toBe('completed');
       expect(goal.examResultScore).toBe(8.5);
       expect(goal.closingNote).toBe('Đạt mục tiêu');
       expect(goal.closedAt).toBeInstanceOf(Date);
+      expect(Plan.updateMany).toHaveBeenCalledWith(
+        { owner: 'u1', goal: 'g1', status: 'active' },
+        { status: 'paused', updatedBy: 'u1' },
+      );
     });
 
     it('archives a goal', async () => {
       const goal = { _id: 'g1', owner: 'u1', status: 'completed', closedAt: null, save: jest.fn() };
       PlanningGoal.findById.mockResolvedValue(goal);
+      Plan.updateMany.mockClear();
 
       await service.archiveGoal('g1', { id: 'u1' });
       expect(goal.status).toBe('archived');
       expect(goal.closedAt).toBeInstanceOf(Date);
+      expect(Plan.updateMany).toHaveBeenCalledWith(
+        { owner: 'u1', goal: 'g1', status: 'active' },
+        { status: 'paused', updatedBy: 'u1' },
+      );
     });
   });
 });

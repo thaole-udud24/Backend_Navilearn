@@ -3,6 +3,8 @@ require('dotenv').config();
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  GEMINI_INPUT_USD_PER_MILLION: z.coerce.number().min(0).optional(),
+  GEMINI_OUTPUT_USD_PER_MILLION: z.coerce.number().min(0).optional(),
   PORT: z.coerce.number().default(5000),
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
   JWT_ACCESS_SECRET: z.string().min(8, 'JWT_ACCESS_SECRET is required'),
@@ -27,6 +29,7 @@ const schema = z.object({
   BACKUP_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
