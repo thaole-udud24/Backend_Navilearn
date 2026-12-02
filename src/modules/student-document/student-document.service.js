@@ -5,6 +5,7 @@ const { parsePagination, buildMeta } = require('../../utils/pagination');
 const { STUDENT_DOCUMENT_MAX_PER_OWNER } = require('../../config/limits');
 const StudentDocumentItem = require('./student-document.model');
 const Concept = require('../knowledge/knowledge.model');
+const { getDescendantIds } = require('../knowledge/knowledge.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { extractDocumentText } = require('./student-document.extract');
 const StudentSubjectItem = require('../student-subject/student-subject.model');
@@ -49,7 +50,7 @@ async function list(ownerId, query, requester) {
   if (query.studentSubject) {
     const course = await findCourse(ownerId, query.studentSubject);
     filter.$or = [{ studentSubject: course._id }];
-    if (course.concept) filter.$or.push({ studentSubject: null, concept: course.concept });
+    if (course.concept) filter.$or.push({ studentSubject: null, concept: { $in: await getDescendantIds(course.concept) } });
   }
   const [items, total] = await Promise.all([
     StudentDocumentItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
@@ -86,7 +87,7 @@ function limitError() {
 async function withQuotaSlot(owner, course, excludeId, save) {
   const max = STUDENT_DOCUMENT_MAX_PER_OWNER;
   const legacyCount = course.concept ? await StudentDocumentItem.countDocuments({
-    owner, studentSubject: null, concept: course.concept, status: 'active',
+    owner, studentSubject: null, concept: { $in: await getDescendantIds(course.concept) }, status: 'active',
     ...(excludeId ? { _id: { $ne: excludeId } } : {}),
   }) : 0;
   const activeSlots = await StudentDocumentItem.distinct('quotaSlot', { studentSubject: course._id, status: 'active' });
@@ -145,18 +146,30 @@ async function update(id, requesterId, data) {
   if (data.tags !== undefined) item.tags = [...new Set(data.tags)];
   if (data.important !== undefined) item.important = data.important;
   if (data.knowledgeNode !== undefined) item.knowledgeNode = data.knowledgeNode;
-  if (data.concept !== undefined && !item.studentSubject) item.concept = data.concept || null;
-  item.updatedBy = requesterId;
-  if (course && !item.studentSubject) {
-    item.studentSubject = course._id;
-    item.concept = course.concept;
-    await withQuotaSlot(requesterId, course, item._id, async (quotaSlot) => {
-      item.quotaSlot = quotaSlot;
-      await item.save();
-    });
-    return item;
+  const assigningCourse = course && !item.studentSubject;
+  const conceptChanged = !item.studentSubject && data.concept !== undefined && String(item.concept) !== String(data.concept);
+  if (assigningCourse || conceptChanged) {
+    item.$where = { owner: item.owner, status: 'active', studentSubject: null };
+    item.concept = assigningCourse ? course.concept : data.concept || null;
+    // Update the AI proposal's scope even when the file itself did not change.
+    item.set('documentAi', undefined);
+    item.markModified('documentAi');
   }
-  await item.save();
+  item.updatedBy = requesterId;
+  try {
+    if (assigningCourse) {
+      item.studentSubject = course._id;
+      await withQuotaSlot(requesterId, course, item._id, async (quotaSlot) => {
+        item.quotaSlot = quotaSlot;
+        await item.save();
+      });
+    } else {
+      await item.save();
+    }
+  } catch (error) {
+    if (error.name === 'DocumentNotFoundError') throw ApiError.conflict('Tài liệu đã thay đổi. Hãy tải lại danh sách và thử lại.');
+    throw error;
+  }
   return item;
 }
 

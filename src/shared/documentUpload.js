@@ -3,6 +3,7 @@ const path = require('path');
 const multer = require('multer');
 const ApiError = require('../utils/ApiError');
 const env = require('../config/env');
+const validate = require('../middlewares/validate');
 
 const DOC_MIME = {
   'application/pdf': '.pdf',
@@ -64,4 +65,19 @@ function createDocumentUploader(subdir, mimeMap = DOC_MIME) {
   };
 }
 
-module.exports = { createDocumentUploader, IMAGE_MIME };
+async function cleanupUploadedFiles(req) {
+  const files = req.file ? [req.file] : (req.files ?? []);
+  await Promise.all(files.map((file) => fs.promises.unlink(file.path).catch((error) => {
+    if (error.code !== 'ENOENT') req.log?.warn({ err: error }, 'Could not clean up rejected upload');
+  })));
+}
+
+function validateUploadedBody(schema) {
+  const validateBody = validate(schema);
+  return (req, res, next) => validateBody(req, res, async (error) => {
+    if (error) await cleanupUploadedFiles(req);
+    return next(error);
+  });
+}
+
+module.exports = { createDocumentUploader, validateUploadedBody, cleanupUploadedFiles, IMAGE_MIME };

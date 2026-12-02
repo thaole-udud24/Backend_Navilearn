@@ -1,5 +1,7 @@
 jest.mock('./student-document.model');
 jest.mock('../knowledge/knowledge.model');
+jest.mock('../knowledge/knowledge.service', () => ({ getDescendantIds: jest.fn() }));
+jest.mock('../student-subject/student-subject.model');
 jest.mock('./student-document.extract');
 
 describe('replacement processing', () => {
@@ -62,6 +64,21 @@ describe('student-document validation', () => {
     expect(createSchema.safeParse({ title: '' }).success).toBe(false);
   });
 
+  it('cleans up an already uploaded file before forwarding metadata validation errors', async () => {
+    const fs = require('fs');
+    const { validateUploadedBody } = require('../../shared/documentUpload');
+    const unlink = jest.spyOn(fs.promises, 'unlink').mockResolvedValue(undefined);
+    const next = jest.fn();
+    try {
+      await validateUploadedBody(createSchema)({ body: {}, file: { path: 'synthetic.pdf' } }, {}, next);
+      expect(unlink).toHaveBeenCalledWith('synthetic.pdf');
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400, code: 'VALIDATION_ERROR' }));
+      expect(unlink.mock.invocationCallOrder[0]).toBeLessThan(next.mock.invocationCallOrder[0]);
+    } finally {
+      unlink.mockRestore();
+    }
+  });
+
   it('rejects an invalid documentRole', () => {
     expect(createSchema.safeParse({ title: 'Đề cương', documentRole: 'NOT_A_ROLE' }).success).toBe(false);
   });
@@ -82,6 +99,8 @@ describe('student-document validation', () => {
 
 describe('student-document service', () => {
   const StudentDocumentItem = require('./student-document.model');
+  const StudentSubjectItem = require('../student-subject/student-subject.model');
+  const { getDescendantIds } = require('../knowledge/knowledge.service');
   const service = require('./student-document.service');
 
   beforeEach(() => jest.clearAllMocks());
@@ -118,6 +137,38 @@ describe('student-document service', () => {
       }),
       expect.any(Object),
     );
+  });
+
+  it('requeues the same analyzed file when adding it to a course', async () => {
+    const item = {
+      _id: 'd1', owner: 'student1', status: 'active', studentSubject: null,
+      fileUrl: '/uploads/student-documents/f.pdf', processingStatus: 'READY',
+      set: jest.fn(), markModified: jest.fn(), save: jest.fn().mockResolvedValue(undefined),
+    };
+    StudentDocumentItem.findById.mockResolvedValue(item);
+    StudentDocumentItem.distinct.mockResolvedValue([]);
+    StudentSubjectItem.findOne.mockResolvedValue({ _id: 'course1', concept: null });
+
+    await expect(service.update('d1', 'student1', { studentSubject: 'course1' })).resolves.toMatchObject({
+      studentSubject: 'course1', quotaSlot: 1, fileUrl: item.fileUrl, processingStatus: 'READY',
+    });
+    expect(item.set).toHaveBeenCalledWith('documentAi', undefined);
+    expect(item.markModified).toHaveBeenCalledWith('documentAi');
+    expect(item.$where).toEqual({ owner: 'student1', status: 'active', studentSubject: null });
+  });
+
+  it('includes older unassigned documents tagged to concepts under the selected course', async () => {
+    StudentSubjectItem.findOne.mockResolvedValue({ _id: 'course1', concept: 'root' });
+    getDescendantIds.mockResolvedValue(['root', 'chapter']);
+    StudentDocumentItem.find.mockReturnValue({ sort: () => ({ skip: () => ({
+      limit: () => ({ populate: async () => [] }),
+    }) }) });
+    StudentDocumentItem.countDocuments.mockResolvedValue(0);
+
+    await service.list('student1', { studentSubject: 'course1' });
+    expect(StudentDocumentItem.find).toHaveBeenCalledWith(expect.objectContaining({
+      $or: [{ studentSubject: 'course1' }, { studentSubject: null, concept: { $in: ['root', 'chapter'] } }],
+    }));
   });
 
   it('create stores the uploaded file metadata', async () => {
@@ -180,7 +231,10 @@ describe('student-document service', () => {
   });
 
   it('update sets or clears the concept', async () => {
-    const item = { owner: 'student1', concept: 'concept1', save: jest.fn().mockResolvedValue(undefined) };
+    const item = {
+      owner: 'student1', concept: 'concept1', set: jest.fn(), markModified: jest.fn(),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
     StudentDocumentItem.findById.mockResolvedValue(item);
     await service.update('d1', 'student1', { concept: null });
     expect(item.concept).toBeNull();

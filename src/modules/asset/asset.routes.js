@@ -3,7 +3,7 @@ const authenticate = require('../../middlewares/authenticate');
 const authorize = require('../../middlewares/authorize');
 const validate = require('../../middlewares/validate');
 const { ROLES } = require('../../shared/roles');
-const { createDocumentUploader } = require('../../shared/documentUpload');
+const { createDocumentUploader, validateUploadedBody } = require('../../shared/documentUpload');
 const { createSchema, updateSchema, listQuerySchema, idParamsSchema, importSchema } = require('./asset.validation');
 const ctrl = require('./asset.controller');
 
@@ -24,8 +24,8 @@ router.get('/', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(listQuerySchema,
 router.get('/:id', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.get('/:id/file', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.downloadCtrl);
 router.get('/:id/preview', authorize(ROLES.ADMIN, ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.previewCtrl);
-router.post('/', authorize(ROLES.ADMIN), uploadAsset, validate(createSchema), ctrl.createCtrl);
-router.post('/import', authorize(ROLES.ADMIN), uploadAssets, validate(importSchema), ctrl.importCtrl);
+router.post('/', authorize(ROLES.ADMIN), uploadAsset, validateUploadedBody(createSchema), ctrl.createCtrl);
+router.post('/import', authorize(ROLES.ADMIN), uploadAssets, validateUploadedBody(importSchema), ctrl.importCtrl);
 router.patch('/:id', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'), validate(updateSchema), ctrl.updateCtrl);
 router.delete('/:id', authorize(ROLES.ADMIN), validate(idParamsSchema, 'params'), ctrl.removeCtrl);
 

@@ -82,6 +82,24 @@ describe('student-subject service', () => {
     await expect(service.create('u1', { customTitle: 'Môn tự học' })).resolves.toMatchObject({ _id: 's1' });
   });
 
+  it('does not restore an old course after the student added the same catalog course again', async () => {
+    const old = { _id: 'old', owner: 'u1', concept: cid, deletedAt: new Date(), save: jest.fn() };
+    StudentSubjectItem.findOne.mockResolvedValueOnce(old).mockResolvedValueOnce({ _id: 'new' });
+
+    await expect(service.restore('old', { id: 'u1' })).rejects.toMatchObject({ status: 409, code: 'ALREADY_ADDED' });
+    expect(StudentSubjectItem.findOne).toHaveBeenLastCalledWith({ owner: 'u1', concept: cid, _id: { $ne: 'old' } });
+    expect(old.deletedAt).toBeInstanceOf(Date);
+    expect(old.save).not.toHaveBeenCalled();
+  });
+
+  it('returns the same conflict when the subject identity loses a concurrent write', async () => {
+    StudentSubjectItem.findOne.mockResolvedValue(null);
+    StudentSubjectItem.create.mockRejectedValueOnce({ code: 11000, keyPattern: { owner: 1, identityKey: 1 } });
+
+    await expect(service.create('u1', { customTitle: 'Môn Tự Học' })).rejects.toMatchObject({ status: 409, code: 'ALREADY_ADDED' });
+    expect(StudentSubjectItem.create).toHaveBeenCalledWith(expect.objectContaining({ owner: 'u1', identityKey: 'custom:môn tự học' }));
+  });
+
   it('getOwned rejects a non-owner', async () => {
     StudentSubjectItem.findById.mockResolvedValue({ _id: 's1', owner: 'u1' });
     await expect(service.getOwned('s1', { id: 'u2' })).rejects.toMatchObject({ status: 403 });
