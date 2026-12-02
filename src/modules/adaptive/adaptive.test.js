@@ -46,6 +46,7 @@ jest.mock('../mastery/mastery.service');
 jest.mock('../planning/planning.service');
 jest.mock('../notification/notification.service');
 jest.mock('./adaptive.model');
+jest.mock('../planning/planning.goal.model');
 
 describe('next best action (AP-ADP-01)', () => {
   const { buildActivity, explain } = require('./adaptive.priority');
@@ -106,6 +107,7 @@ describe('replan (AP-ADP-03)', () => {
   const masteryService = require('../mastery/mastery.service');
   const planningService = require('../planning/planning.service');
   const notificationService = require('../notification/notification.service');
+  const PlanningGoal = require('../planning/planning.goal.model');
   const service = require('./adaptive.service');
   const now = new Date('2026-11-10T00:00:00Z');
   const at = (iso) => new Date(iso);
@@ -155,7 +157,7 @@ describe('replan (AP-ADP-03)', () => {
     const { plan: proposed, reason } = await service.replan('u1', 'p1', now);
     expect(proposed.status).toBe('proposed');
     expect(proposed.replaces).toBe('p1');
-    // B10: done session is preserved; pending sessions are ranked weaker-first (c2 then c1)
+    // done session is preserved; pending sessions are ranked weaker-first (c2 then c1)
     expect(proposed.sessions.filter((s) => s.status === 'done').map((s) => s.concept)).toEqual(['c1']);
     const pending = proposed.sessions.filter((s) => s.status === 'planned');
     expect(pending.map((s) => s.concept)).toEqual(['c2', 'c1']);
@@ -163,7 +165,7 @@ describe('replan (AP-ADP-03)', () => {
       '2026-11-11T09:30:00.000Z',
       '2026-11-11T08:45:00.000Z',
     ]);
-    // B1: metadata on rescheduled session is preserved
+    // metadata on the rescheduled session is preserved
     expect(pending[1]).toMatchObject({
       title: 'Buổi 1',
       chapterTitle: 'Chương 1',
@@ -207,6 +209,45 @@ describe('replan (AP-ADP-03)', () => {
     const { plan: proposed } = await service.replan('u1', 'p1', now);
     expect(proposed.goal).toBeNull();
   });
+
+  it('with a deadline, never packs more than goal.minutesPerDay into one day', async () => {
+    PlanningGoal.findById.mockReturnValue({
+      lean: () => Promise.resolve({ minutesPerDay: 90, deadline: at('2026-11-14T00:00:00Z'), restDays: [] }),
+    });
+    const original = plan([
+      { concept: 'c2', startAt: at('2026-11-12T08:00:00Z'), durationMin: 75, status: 'planned' },
+      { concept: 'c2', startAt: at('2026-11-13T08:00:00Z'), durationMin: 90, status: 'planned' },
+      { concept: 'c1', startAt: at('2026-11-09T08:00:00Z'), durationMin: 30, status: 'planned' },
+    ]);
+    original.goal = '64b000000000000000000001';
+    planningService.getOwned.mockResolvedValue(original);
+    const { plan: proposed, shortfall } = await service.replan('u1', 'p1', now);
+    expect(shortfall).toBeNull();
+    const minutesPerVnDay = {};
+    proposed.sessions.forEach((s) => {
+      const day = new Date(s.startAt.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+      minutesPerVnDay[day] = (minutesPerVnDay[day] ?? 0) + s.durationMin;
+    });
+    expect(minutesPerVnDay).toEqual({ '2026-11-11': 75, '2026-11-12': 90, '2026-11-13': 30 });
+  });
+  it('when everything cannot fit before the deadline, keeps all sessions and reports the shortfall', async () => {
+    PlanningGoal.findById.mockReturnValue({
+      lean: () => Promise.resolve({ minutesPerDay: 90, deadline: at('2026-11-12T00:00:00Z'), restDays: [] }),
+    });
+    const original = plan([
+      { concept: 'c2', startAt: at('2026-11-12T08:00:00Z'), durationMin: 90, status: 'planned' },
+      { concept: 'c2', startAt: at('2026-11-12T09:00:00Z'), durationMin: 90, status: 'planned' },
+      { concept: 'c2', startAt: at('2026-11-09T08:00:00Z'), durationMin: 90, status: 'planned' },
+    ]);
+    original.goal = '64b000000000000000000001';
+    planningService.getOwned.mockResolvedValue(original);
+    const { plan: proposed, reason, shortfall } = await service.replan('u1', 'p1', now);
+    expect(proposed.sessions.filter((s) => s.status === 'planned')).toHaveLength(3);
+    expect(shortfall).toEqual({ missingMinutes: 90, suggestedMinutesPerDay: 135 });
+    expect(reason).toContain('thiếu 90 phút');
+  });
+
+
 
   it('ignores cancelled sessions: not counted as missed, not rescheduled', async () => {
     planningService.getOwned.mockResolvedValue(
