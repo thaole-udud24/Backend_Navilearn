@@ -12,6 +12,7 @@ const assessmentConfigService = require('../assessment-config/assessment-config.
 const masteryService = require('../mastery/mastery.service');
 const planningService = require('../planning/planning.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+const { ROLES } = require('../../shared/roles');
 const { retrieveContext } = require('../student-document/document-ai.service');
 const documentLogger = require('../../config/logger');
 const aiHelpService = require('./ai-help.service');
@@ -165,7 +166,7 @@ async function essayFeedback(ownerId, { conceptId, questionText, answerText, ass
 
 // UC-AIA-02: grounded Q&A — "source" is the matched concept's own description until a document store
 // (SUB module) exists to cite from directly.
-async function askWithSource(ownerId, { question, concept: conceptId, assessmentItemId, questionId }) {
+async function askWithSource(ownerId, { question, concept: conceptId, subjectId, assessmentItemId, questionId }) {
   let concept = conceptId ? await Concept.findById(conceptId) : null;
   if (assessmentItemId && mongoose.isValidObjectId(assessmentItemId)) {
     const attempt = await AssessmentItem.findOne({
@@ -200,7 +201,9 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
     ? `Source material: "${concept.name}" — ${concept.description || '(no description)'}`
     : '';
   const prompt = `Answer the student's question using the source material when relevant, and say what you used.\nQuestion: ${question}\n${groundingText}\n${personalization}`;
-  const chunks = assessmentItemId ? [] : await retrieveContext(ownerId, question).catch((error) => {
+  const conceptIds = subjectId && !assessmentItemId
+    ? await resolveSubjectConceptIds(subjectId, { id: ownerId, role: ROLES.STUDENT }) : null;
+  const chunks = assessmentItemId ? [] : await retrieveContext(ownerId, question, conceptIds).catch((error) => {
     documentLogger.warn({ errorCode: error.code ?? error.name }, 'Document context retrieval failed');
     return [];
   });

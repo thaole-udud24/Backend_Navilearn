@@ -53,11 +53,15 @@ async function listProposals(subjectId, ownerId, { status } = {}) {
   const sourceIds = proposals.filter((item) => item.status === 'pending' && item.sourceDocument)
     .map((item) => item.sourceDocument);
   const documents = sourceIds.length
-    ? await StudentDocument.find({ _id: { $in: sourceIds }, owner: ownerId, status: 'active' }).select('fileUrl').lean()
+    ? await StudentDocument.find({ _id: { $in: sourceIds }, owner: ownerId, status: 'active' }).select('fileUrl studentSubject').lean()
     : [];
-  const fileUrls = new Map(documents.map((doc) => [String(doc._id), doc.fileUrl]));
-  return proposals.filter((item) => item.status !== 'pending' || !item.sourceDocument ||
-    fileUrls.get(String(item.sourceDocument)) === item.sourceFile).map(toPublicProposal);
+  const currentById = new Map(documents.map((doc) => [String(doc._id), doc]));
+  return proposals.filter((item) => {
+    if (item.status !== 'pending' || !item.sourceDocument) return true;
+    const document = currentById.get(String(item.sourceDocument));
+    return item.sourceFile && document?.fileUrl === item.sourceFile
+      && (!document.studentSubject || String(document.studentSubject) === String(item.studentSubject));
+  }).map(toPublicProposal);
 }
 
 /** Stores a proposal. Also the entry point for the AIA pipeline once it reads uploaded documents. */
@@ -113,9 +117,10 @@ async function generateProposal(subjectId, ownerId, { hint } = {}) {
 async function confirmProposal(proposalId, ownerId) {
   const proposal = await getOwnedProposal(proposalId, ownerId);
   assertPending(proposal);
-  if (proposal.sourceDocument && !(await StudentDocument.exists({
+  if (proposal.sourceDocument && (!proposal.sourceFile || !(await StudentDocument.exists({
     _id: proposal.sourceDocument, owner: ownerId, status: 'active', fileUrl: proposal.sourceFile,
-  }))) throw ApiError.conflict('Phiên bản tài liệu của đề xuất đã thay đổi');
+    studentSubject: { $in: [null, proposal.studentSubject] },
+  })))) throw ApiError.conflict('Phiên bản hoặc môn học của tài liệu đã thay đổi');
   const subject = await getOwnedSubject(proposal.studentSubject, ownerId);
   await assertRoom(ownerId, subject._id, proposal.nodes.length);
 

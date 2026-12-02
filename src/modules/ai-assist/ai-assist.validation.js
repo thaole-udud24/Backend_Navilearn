@@ -51,6 +51,7 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
 const askSchema = z.object({
   question: z.string().min(1).max(2000),
   concept: z.string().optional(),
+  subjectId: objectId.optional(),
   assessmentItemId: objectId.optional(),
   questionId: objectId.optional(),
 }).refine(
