@@ -7,17 +7,11 @@ const PlanningGoal = require('../planning/planning.goal.model');
 const Concept = require('../knowledge/knowledge.model');
 const knowledgeService = require('../knowledge/knowledge.service');
 const notificationService = require('../notification/notification.service');
+const { VN_OFFSET_MS, dayRange } = require('../../utils/vnTime');
 const AdaptiveActivity = require('./adaptive.model');
 const { rankActivities, computePriority, buildActivity, explain } = require('./adaptive.priority');
 
 const FIRST_PAGE = { limit: '100' }; // shortcut: only the first 100 mastery records / goals are considered
-const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
-
-function dayRange(date) {
-  const vn = new Date(new Date(date).getTime() + VN_OFFSET_MS);
-  const startUtcMs = Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate()) - VN_OFFSET_MS;
-  return { start: new Date(startUtcMs), end: new Date(startUtcMs + 86400000) };
-}
 
 function copySessionFields(s, overrides = {}) {
   const plain = s.toObject ? s.toObject() : s;
@@ -77,36 +71,44 @@ function scheduleSessionsWithGoal(sortedPending, goal, now) {
   let dayIdx = 0;
   let cursorMs = tomorrowStartMs;
 
-  const nextOpenDayMs = () => {
+  // An empty day always takes the session (so one longer than the cap still lands somewhere);
+  // otherwise the session must fit in what is left of the day.
+  const hasRoom = (ms, minutes) => {
+    const used = dayMinutes.get(ms) ?? 0;
+    return used === 0 || used + minutes <= dailyCap;
+  };
+
+  // shortcut: days are filled in order and never revisited, so a gap left by a long session stays empty.
+  const nextOpenDayMs = (minutes) => {
     if (validDays.length > 0) {
-      while (dayIdx < validDays.length) {
-        const ms = validDays[dayIdx];
-        if ((dayMinutes.get(ms) ?? 0) === 0 || (dayMinutes.get(ms) ?? 0) < dailyCap) return ms;
-        dayIdx += 1;
-      }
-      // If all days before deadline hit dailyCap, distribute remaining sessions round-robin inside validDays.
+      while (dayIdx < validDays.length && !hasRoom(validDays[dayIdx], minutes)) dayIdx += 1;
+      if (dayIdx < validDays.length) return validDays[dayIdx];
+      // If all days before deadline are full, distribute remaining sessions round-robin inside validDays.
       const fallbackMs = validDays[dayIdx % validDays.length];
       dayIdx += 1;
       return fallbackMs;
     }
-    while (restSet.has(vnDayOfWeek(cursorMs))) {
+    while (restSet.has(vnDayOfWeek(cursorMs)) || !hasRoom(cursorMs, minutes)) {
       cursorMs += 86400000;
     }
     return cursorMs;
   };
 
-  return sortedPending.map(({ s }) => {
-    let dayMs = nextOpenDayMs();
-    const used = dayMinutes.get(dayMs) ?? 0;
-    if (validDays.length === 0 && used > 0 && used + s.durationMin > dailyCap) {
-      cursorMs = dayMs + 86400000;
-      dayMs = nextOpenDayMs();
-    }
+  const sessions = sortedPending.map(({ s }) => {
+    const dayMs = nextOpenDayMs(s.durationMin);
     const dayUsedBefore = dayMinutes.get(dayMs) ?? 0;
     dayMinutes.set(dayMs, dayUsedBefore + s.durationMin);
     const startAt = withVnTimeOfDay(dayMs, s.startAt, dayUsedBefore > 0 ? dayUsedBefore : 0);
     return copySessionFields(s, { startAt, status: 'planned' });
   });
+  // Nothing is dropped or pushed past the deadline: what does not fit the daily cap is only measured,
+  // so the student can choose (v2.1 6.3.4). shortcut: the suggested minutes/day is a lower bound
+  // (sessions are not split), packing may still need a little more.
+  const missingMinutes = [...dayMinutes.values()].reduce((sum, used) => sum + Math.max(0, used - dailyCap), 0);
+  const totalMinutes = sortedPending.reduce((sum, { s }) => sum + s.durationMin, 0);
+  const longestMinutes = Math.max(0, ...sortedPending.map(({ s }) => s.durationMin));
+  const neededPerDay = Math.min(480, Math.max(longestMinutes, Math.ceil(totalMinutes / (validDays.length || Infinity))));
+  return { sessions, missingMinutes, suggestedMinutesPerDay: neededPerDay > dailyCap ? neededPerDay : null };
 }
 
 async function loadActivities(ownerId, now) {
@@ -128,7 +130,7 @@ async function loadActivities(ownerId, now) {
       slot(m.concept).mastery = m;
     });
 
-  // B3 + B9: only active, non-expired goals affect priority; if a goal targets a root/parent
+  // Only active, non-expired goals affect priority; if a goal targets a root/parent
   // concept with leaf descendants, attach the goal to its leaf concepts so NBA never surfaces
   // an entire subject root instead of an actionable leaf concept.
   const activeGoals = goals.filter(
@@ -187,7 +189,7 @@ async function priorityQueue(ownerId, now = new Date()) {
   }));
 }
 
-// UC-ADP-02: the student starts the current recommendation; deduplicated per day+concept (B8).
+// UC-ADP-02: the student starts the current recommendation; deduplicated per day+concept.
 async function startNextBestAction(ownerId, now = new Date()) {
   const action = await nextBestAction(ownerId, now);
   if (!action) throw ApiError.conflict('No current recommendation to start');
@@ -214,9 +216,7 @@ async function startNextBestAction(ownerId, now = new Date()) {
 async function getActivePlan(ownerId, planId, now = new Date()) {
   const plan = await planningService.getOwned(planId, { id: ownerId });
   if (plan.status !== 'active') throw ApiError.conflict('Plan is not active');
-  if (typeof planningService.syncMissedSessions === 'function') {
-    await planningService.syncMissedSessions(plan, now);
-  }
+  await planningService.syncMissedSessions(plan, now);
   return plan;
 }
 
@@ -232,14 +232,14 @@ async function checkReplan(ownerId, planId, now = new Date()) {
 }
 
 // AP-ADP-03: re-rank the unfinished sessions of a plan by BR-40 priority (BR-13) and propose a new plan.
-// Preserves full session metadata (B1) and done sessions (B10), prevents duplicate proposals (B2),
-// and schedules in UTC+7 respecting goal.minutesPerDay, restDays and deadline (B4, B5).
+// Preserves full session metadata and done sessions, prevents duplicate proposals, and schedules
+// in UTC+7 respecting goal.minutesPerDay, restDays and deadline.
 async function replan(ownerId, planId, now = new Date()) {
   const plan = await getActivePlan(ownerId, planId, now);
   const missed = missedSessions(plan, now);
   if (!missed.length) throw ApiError.conflict('No missed sessions to replan');
 
-  // B2: supersede any previous unconfirmed proposal for the same plan.
+  // Supersede any previous unconfirmed proposal for the same plan.
   if (mongoose.isValidObjectId(ownerId) && mongoose.isValidObjectId(plan._id)) {
     await PlanningItem.updateMany(
       { owner: ownerId, status: 'proposed', replaces: plan._id },
@@ -261,9 +261,16 @@ async function replan(ownerId, planId, now = new Date()) {
     plan.goal && mongoose.isValidObjectId(plan.goal)
       ? await PlanningGoal.findById(plan.goal).lean()
       : null;
-  const rescheduled = scheduleSessionsWithGoal(sortedPending, goal, now);
+  const { sessions: rescheduled, missingMinutes, suggestedMinutesPerDay } = scheduleSessionsWithGoal(
+    sortedPending,
+    goal,
+    now,
+  );
+  const shortfall = missingMinutes > 0 ? { missingMinutes, suggestedMinutesPerDay } : null;
 
-  const reason = `${missed.length} phiên bị bỏ lỡ; ${rescheduled.length} phiên chưa học được xếp lại theo mức ưu tiên, bắt đầu từ ngày mai`;
+  const reason =
+    `${missed.length} phiên bị bỏ lỡ; ${rescheduled.length} phiên chưa học được xếp lại theo mức ưu tiên, bắt đầu từ ngày mai` +
+    (shortfall ? `; thiếu ${missingMinutes} phút so với quỹ thời gian mỗi ngày` : '');
   const proposed = await planningService.create(ownerId, {
     title: `${plan.title} (điều chỉnh)`,
     status: 'proposed',
@@ -284,7 +291,7 @@ async function replan(ownerId, planId, now = new Date()) {
     // shortcut: notifying is secondary to the replan succeeding.
   }
 
-  return { plan: proposed, reason };
+  return { plan: proposed, reason, shortfall };
 }
 
 module.exports = { nextBestAction, priorityQueue, startNextBestAction, checkReplan, replan };

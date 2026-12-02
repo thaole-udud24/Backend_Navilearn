@@ -8,19 +8,9 @@ const AssetItem = require('../asset/asset.model');
 const knowledgeService = require('../knowledge/knowledge.service');
 const accountMeService = require('../account/account.me.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+const { dayRange } = require('../../utils/vnTime');
 
 const QUIZ_PASS_SCORE = 70;
-const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
-
-// Calendar-day bounds in Vietnam timezone (UTC+7) so early-morning sessions (< 07:00 VN)
-// stay on the student's actual calendar day instead of drifting to the previous UTC day.
-function dayRange(date) {
-  const vn = new Date(new Date(date).getTime() + VN_OFFSET_MS);
-  const startUtcMs = Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate()) - VN_OFFSET_MS;
-  const start = new Date(startUtcMs);
-  const end = new Date(startUtcMs + 86400000);
-  return { start, end };
-}
 
 // Auto-mark overdue scheduled sessions (planned before today in UTC+7) as `missed` so
 // stageStatusMap unlocks subsequent stages and overdue metrics stay accurate without a cron job.
@@ -201,7 +191,6 @@ async function listSessions(ownerId, { from, to, status, subjectId }, now = new 
   const allowedSet = subjectIds ? new Set(subjectIds.map(String)) : null;
   // `paused` plans (paused/closed goal) stay in the calendar and history; they are never auto-missed.
   const plans = await PlanningItem.find({ owner: ownerId, status: { $in: ['active', 'paused'] } });
-  await syncMissedSessions(plans);
   await syncMissedSessions(plans, now);
   return plans
     .flatMap((p) =>
@@ -713,8 +702,6 @@ async function archiveGoal(id, requester) {
 }
 
 module.exports = {
-  VN_OFFSET_MS,
-  dayRange,
   syncMissedSessions,
   create,
   computeCoverage,
