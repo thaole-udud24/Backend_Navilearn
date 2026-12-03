@@ -20,6 +20,7 @@ const {
   activateGoalSchema,
   pauseGoalSchema,
   closeGoalSchema,
+  rejectPlanSchema,
 } = require('./planning.validation');
 const ctrl = require('./planning.controller');
 
@@ -51,6 +52,10 @@ router.patch(
   ctrl.closeGoalCtrl,
 );
 router.patch('/goals/:id/archive', validate(idParamsSchema, 'params'), ctrl.archiveGoalCtrl);
+// WP-11 (BR-N04): một đường tạo đề xuất duy nhất.
+router.post('/goals/:id/proposals', validate(idParamsSchema, 'params'), ctrl.createProposalCtrl);
+// WP-14 (BR-N06.3).
+router.post('/:id/undo-reschedule', validate(idParamsSchema, 'params'), ctrl.undoRescheduleCtrl);
 router.post('/goals', validate(goalSchema), ctrl.createGoalCtrl);
 router.get('/goals', validate(listQuerySchema, 'query'), ctrl.listGoalsCtrl);
 router.get('/goals/:id', validate(idParamsSchema, 'params'), ctrl.getGoalCtrl);
@@ -75,6 +80,12 @@ router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.post('/', validate(createSchema), ctrl.createCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.patch('/:id/confirm', validate(idParamsSchema, 'params'), ctrl.confirmCtrl);
+router.patch(
+  '/:id/reject',
+  validate(idParamsSchema, 'params'),
+  validate(rejectPlanSchema),
+  ctrl.rejectCtrl,
+);
 router.post(
   '/:id/sessions',
   validate(idParamsSchema, 'params'),

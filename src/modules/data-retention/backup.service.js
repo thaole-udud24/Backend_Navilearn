@@ -222,16 +222,21 @@ async function restoreBackup(id, actorId, ip) {
   const target = mongoose.connection.client.db(targetName);
   const targetUploadDir = restoredUploadDir(backup);
   if ((await target.listCollections({}, { nameOnly: true }).toArray()).length) {
-    throw ApiError.badRequest('Restore target already exists');
+    throw ApiError.conflict('Restore target already exists', 'RESTORE_TARGET_EXISTS');
   }
-  try { await fs.access(targetUploadDir); throw ApiError.badRequest('Restore upload target already exists'); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  await fs.mkdir(path.dirname(targetUploadDir), { recursive: true });
+  try {
+    // Claim the restore destination before touching its database. Only the owner can clean it up.
+    await fs.mkdir(targetUploadDir);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw ApiError.conflict('Restore upload target already exists', 'RESTORE_TARGET_EXISTS');
+    throw error;
+  }
   const counts = {};
   let restoredFileCount = 0;
   try {
     const batches = new Map();
     const indexSpecs = new Map();
-    await fs.mkdir(targetUploadDir, { recursive: true });
     for (const line of plain.split('\n')) {
       if (!line) continue;
       const entry = EJSON.parse(line, { relaxed: false });

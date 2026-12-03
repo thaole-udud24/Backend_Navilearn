@@ -20,6 +20,11 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+const googleCredentialSchema = z.object({
+  credential: z.string().max(8192).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/),
+  nonceVerifier: z.string().regex(/^[\w-]{43,128}$/),
+}).strict();
+
 const refreshSchema = z.object({
   refreshToken: z.string().min(1),
 });
@@ -40,9 +45,14 @@ const resetPasswordSchema = z.object({
   password,
 });
 
+const googleSchema = z.object({
+  idToken: z.string().min(10),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
+  googleCredentialSchema,
   refreshSchema,
   verifyEmailSchema,
   resendOtpSchema,

@@ -8,6 +8,8 @@ jest.mock('./ai-config.service', () => ({
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+jest.mock('../../shared/access-session');
+
 const app = require('../../app');
 const service = require('./ai-config.service');
 const { toggleFeatureSchema, featureParamsSchema } = require('./ai-config.validation');

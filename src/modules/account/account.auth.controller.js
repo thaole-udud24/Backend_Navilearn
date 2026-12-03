@@ -25,6 +25,16 @@ const loginCtrl = asyncHandler(async (req, res) => {
   return ok(res, result, 'Logged in');
 });
 
+const googleLoginCtrl = asyncHandler(async (req, res) => {
+  const result = await authService.loginWithGoogle(req.body, clientContext(req));
+  return ok(res, result, 'Logged in');
+});
+
+const googleLinkCtrl = asyncHandler(async (req, res) => {
+  const result = await authService.linkGoogle(req.user.id, req.user.sid, req.body);
+  return ok(res, result, 'Google account linked');
+});
+
 const refreshCtrl = asyncHandler(async (req, res) => {
   const result = await authService.refresh(req.body);
   return ok(res, result, 'Token refreshed');
@@ -60,6 +70,8 @@ module.exports = {
   verifyEmailCtrl,
   resendOtpCtrl,
   loginCtrl,
+  googleLoginCtrl,
+  googleLinkCtrl,
   refreshCtrl,
   logoutCtrl,
   forgotPasswordCtrl,

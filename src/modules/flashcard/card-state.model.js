@@ -10,7 +10,9 @@ const cardStateSchema = new mongoose.Schema(
     card: { type: mongoose.Schema.Types.ObjectId, ref: 'FlashcardItem', required: true },
     // Denormalized from card.deck at creation time so listDue/getStats can scope by deck without a join.
     deck: { type: mongoose.Schema.Types.ObjectId, ref: 'FlashcardDeckItem', required: true },
-    status: { type: String, enum: ['new', 'learning', 'review'], default: 'new' },
+    // 'suspended': a leech (too many lapses) — pulled out of the due queue until the student
+    // resets it by hand, instead of resurfacing every day and discouraging review.
+    status: { type: String, enum: ['new', 'learning', 'review', 'suspended'], default: 'new' },
     easeFactor: { type: Number, default: 2.5 },
     intervalDays: { type: Number, default: 0 },
     reps: { type: Number, default: 0 },

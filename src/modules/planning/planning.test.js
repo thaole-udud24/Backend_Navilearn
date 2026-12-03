@@ -18,6 +18,8 @@ jest.mock('./planning.goal.model');
 jest.mock('../question-bank/question-bank.model');
 jest.mock('../asset/asset.model');
 jest.mock('../knowledge/knowledge.service');
+// WP-06: applyGoalName() looks up the subject's name for the auto-generated goal name.
+jest.mock('../knowledge/knowledge.model');
 
 // planning.goal.model's date-math statics (dateOnly/deriveStudyDays) are pure helpers the service
 // layer reuses (applyDerivedStudyDays/checkGoalOverlap) — keep their REAL implementation even though
@@ -27,6 +29,13 @@ jest.mock('../knowledge/knowledge.service');
   const real = jest.requireActual('./planning.goal.model');
   PlanningGoalModel.dateOnly.mockImplementation(real.dateOnly);
   PlanningGoalModel.deriveStudyDays.mockImplementation(real.deriveStudyDays);
+}
+
+// WP-06: applyGoalName()'s subject-name lookup — default to "not found" (name generation falls
+// back to a generic label) unless a specific test overrides it.
+{
+  const Concept = require('../knowledge/knowledge.model');
+  Concept.findById.mockReturnValue({ select: () => ({ lean: () => Promise.resolve(null) }) });
 }
 
 describe('planning validation', () => {
@@ -88,6 +97,42 @@ describe('planning Plan↔Goal link (create)', () => {
     Plan.create.mockResolvedValue({ title: 'T', goal: null });
     await service.create('u1', { title: 'T' });
     expect(Plan.create).toHaveBeenCalledWith(expect.objectContaining({ goal: null }));
+  });
+
+  // WP-01 / AC-01 (ISS-11 hotfix): stage lock/unlock must follow the immutable `seq` assigned at
+  // creation, not `startAt` — otherwise a session with an earlier date than one created before it
+  // would wrongly look "current" instead of locked.
+  it('assigns seq in creation order, and stageStatus follows seq rather than startAt', async () => {
+    Plan.create.mockImplementation(async (doc) => doc);
+    const concept = 'a'.repeat(24);
+    const sessions = [
+      { _id: 's1', concept, startAt: new Date('2026-01-02'), durationMin: 30, status: 'planned' },
+      { _id: 's2', concept, startAt: new Date('2026-01-01'), durationMin: 30, status: 'planned' },
+    ];
+
+    const result = await service.create('u1', { title: 'T', sessions });
+
+    expect(result.sessions[0].seq).toBe(1);
+    expect(result.sessions[1].seq).toBe(2);
+    const byId = Object.fromEntries(result.sessions.map((s) => [s._id, s]));
+    expect(byId.s1.stageStatus).toBe('available'); // created first (seq 1), despite the later date
+    expect(byId.s2.stageStatus).toBe('locked'); // created second (seq 2), despite the earlier date
+  });
+
+  it('a plan with no `seq` on any session (pre-WP-01, not yet backfilled) still orders by startAt', async () => {
+    const concept = 'a'.repeat(24);
+    const sessions = [
+      { _id: 's1', concept, startAt: new Date('2026-01-02'), durationMin: 30, status: 'planned', seq: null },
+      { _id: 's2', concept, startAt: new Date('2026-01-01'), durationMin: 30, status: 'planned', seq: null },
+    ];
+    // Bypass create()'s own seq-assignment to simulate a legacy plan already stored without `seq`.
+    Plan.create.mockImplementation(async (doc) => ({ ...doc, sessions }));
+
+    const result = await service.create('u1', { title: 'T', sessions: [] });
+
+    const byId = Object.fromEntries(result.sessions.map((s) => [s._id, s]));
+    expect(byId.s2.stageStatus).toBe('available'); // earliest startAt, legacy fallback order
+    expect(byId.s1.stageStatus).toBe('locked');
   });
 });
 
@@ -161,6 +206,22 @@ describe('planning service (BR-02/35, BR-37/54)', () => {
   it('confirm rejects a plan that is not proposed', async () => {
     Plan.findById.mockResolvedValue({ owner: 'u1', status: 'active' });
     await expect(service.confirm('p1', { id: 'u1' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  // WP-12 / BR-N05.2.
+  it('reject sets status, reason and note without touching AI', async () => {
+    const plan = { owner: 'u1', status: 'proposed', save: jest.fn() };
+    Plan.findById.mockResolvedValue(plan);
+    const result = await service.reject('p1', { id: 'u1' }, { reason: 'too_heavy', note: 'Quá nặng' });
+    expect(result.status).toBe('rejected');
+    expect(result.rejectReason).toBe('too_heavy');
+    expect(result.rejectNote).toBe('Quá nặng');
+    expect(plan.save).toHaveBeenCalled();
+  });
+
+  it('reject fails on a plan that is not proposed', async () => {
+    Plan.findById.mockResolvedValue({ owner: 'u1', status: 'active' });
+    await expect(service.reject('p1', { id: 'u1' }, { reason: 'other' })).rejects.toMatchObject({ status: 409 });
   });
 });
 

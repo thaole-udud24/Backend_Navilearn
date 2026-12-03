@@ -32,12 +32,12 @@ const removeCtrl = asyncHandler(async (req, res) => {
 });
 
 const markReadCtrl = asyncHandler(async (req, res) => {
-  const item = await service.markRead(req.params.id, req.user.id);
+  const item = await service.markRead(req.params.id, req.user.id, req.user.role === ROLES.ADMIN);
   return ok(res, item, 'Marked as read');
 });
 
 const markAllReadCtrl = asyncHandler(async (req, res) => {
-  await service.markAllRead(req.user.id);
+  await service.markAllRead(req.user.id, req.user.role === ROLES.ADMIN);
   return ok(res, null, 'All marked as read');
 });
 

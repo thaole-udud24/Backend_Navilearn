@@ -11,6 +11,7 @@ const schema = z.object({
   JWT_REFRESH_SECRET: z.string().min(8, 'JWT_REFRESH_SECRET is required'),
   JWT_ACCESS_EXPIRES: z.string().default('15m'),
   JWT_REFRESH_EXPIRES: z.string().default('7d'),
+  GOOGLE_CLIENT_ID: z.string().trim().optional(),
   // shortcut: hardcoded dev origins (localhost + 127.0.0.1), set CORS_ORIGIN in .env for prod.
   CORS_ORIGIN: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(900000),
@@ -28,8 +29,11 @@ const schema = z.object({
   STORAGE_UPLOAD_DIR: z.string().default('uploads'),
   BACKUP_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  // gemini-2.5-flash was retired by Google ("no longer available to new users" — confirmed live
+  // 404 from the API) — gemini-3.5-flash-lite is the current working replacement.
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
+  GOOGLE_CLIENT_ID: z.string().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),

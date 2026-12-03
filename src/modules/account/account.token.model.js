@@ -11,6 +11,7 @@ const tokenSchema = new mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     type: { type: String, enum: Object.values(TOKEN_TYPES), required: true },
     tokenHash: { type: String, required: true },
+    emailRevision: { type: Number, default: 0 },
     attempts: { type: Number, default: 0 },
     expiresAt: { type: Date, required: true },
   },

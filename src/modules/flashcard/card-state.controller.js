@@ -26,4 +26,15 @@ const statsCtrl = asyncHandler(async (req, res) => {
   return ok(res, stats);
 });
 
-module.exports = { listDueCtrl, reviewCtrl, statsCtrl };
+// WP-16 / BR-N11.2 "Thẻ khó".
+const listSuspendedCtrl = asyncHandler(async (req, res) => {
+  const items = await service.listSuspended(req.user.id, { subjectId: req.query.subjectId }, req.user);
+  return ok(res, items);
+});
+
+const unsuspendCtrl = asyncHandler(async (req, res) => {
+  const item = await service.unsuspend(req.user.id, req.params.cardId);
+  return ok(res, item, 'Đã gỡ treo thẻ');
+});
+
+module.exports = { listDueCtrl, reviewCtrl, statsCtrl, listSuspendedCtrl, unsuspendCtrl };

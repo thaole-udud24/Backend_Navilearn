@@ -28,7 +28,11 @@ async function listForOwner(ownerId, query) {
 
 async function listAll(query) {
   const { page, limit, skip } = parsePagination(query);
-  const filter = query.status ? { status: query.status } : {};
+  const filter = {
+    ...(query.status ? { status: query.status } : {}),
+    ...(query.category ? { category: query.category } : {}),
+    ...(query.read !== undefined ? { read: query.read === 'true' } : {}),
+  };
   const [items, total] = await Promise.all([
     NotificationItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
     NotificationItem.countDocuments(filter),
@@ -59,9 +63,10 @@ async function remove(id, requester) {
   await item.softDelete();
 }
 
-// N13: student marks one of their own notifications read on click.
-async function markRead(id, ownerId) {
-  const item = await NotificationItem.findOne({ _id: id, owner: ownerId });
+// N13: student marks one of their own notifications read on click; admin can mark any listed item.
+async function markRead(id, ownerId, isAdmin = false) {
+  const query = isAdmin ? { _id: id } : { _id: id, owner: ownerId };
+  const item = await NotificationItem.findOne(query);
   if (!item) throw ApiError.notFound('Item not found');
   item.read = true;
   item.updatedBy = ownerId;
@@ -70,8 +75,9 @@ async function markRead(id, ownerId) {
 }
 
 // N13 "Đánh dấu đã đọc tất cả".
-async function markAllRead(ownerId) {
-  await NotificationItem.updateMany({ owner: ownerId, read: false }, { read: true, updatedBy: ownerId });
+async function markAllRead(ownerId, isAdmin = false) {
+  const filter = isAdmin ? { read: false } : { owner: ownerId, read: false };
+  await NotificationItem.updateMany(filter, { read: true, updatedBy: ownerId });
 }
 
 // B9: resolve an admin broadcast's audience to a real set of student owner ids, against actual

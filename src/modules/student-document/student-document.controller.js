@@ -2,8 +2,8 @@ const ApiError = require('../../utils/ApiError');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./student-document.service');
-const fs = require('fs');
 const { downloadDocument, previewDocument } = require('../../shared/documentFiles');
+const { cleanupUploadedFiles } = require('../../shared/documentUpload');
 
 async function analyzeSavedFile(req, item) {
   // The upload is already saved. Keep it available for manual retry if processing fails.
@@ -43,11 +43,11 @@ const createCtrl = asyncHandler(async (req, res) => {
   try {
     item = await service.create(req.user.id, req.body, req.file);
   } catch (error) {
-    await fs.promises.unlink(req.file.path).catch((cleanupError) => {
-      req.log?.warn({ err: cleanupError }, 'Could not clean up rejected upload');
-    });
+    await cleanupUploadedFiles(req);
     throw error;
   }
+  // At this point the record owns the file. Keep filesystem cleanup in the deletion service.
+  await service.confirmCreatedDocumentCourse(item);
   return created(res, await analyzeSavedFile(req, item), 'Đã tải lên tài liệu');
 });
 
@@ -72,9 +72,7 @@ const replaceVersionCtrl = asyncHandler(async (req, res) => {
   try {
     item = await service.replaceVersion(req.params.id, req.user.id, req.file);
   } catch (error) {
-    await fs.promises.unlink(req.file.path).catch((cleanupError) => {
-      req.log?.warn({ err: cleanupError }, 'Could not clean up rejected replacement');
-    });
+    await cleanupUploadedFiles(req);
     throw error;
   }
   return ok(res, await analyzeSavedFile(req, item));

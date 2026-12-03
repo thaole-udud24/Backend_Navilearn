@@ -2,6 +2,10 @@ const { z } = require('zod');
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
 
+const DOCUMENT_ROLES = ['syllabus', 'textbook', 'slides', 'past_exam', 'exercises', 'supplement', 'answer_key'];
+// Doc §0.4 "Tài liệu ôn thi" — role per attached document, keyed by its id (documentIds or assetIds).
+const documentRolesSchema = z.record(objectId, z.enum(DOCUMENT_ROLES)).optional();
+
 const sessionSchema = z.object({
   concept: objectId,
   startAt: z.coerce.date(),
@@ -30,7 +34,14 @@ const createSchema = z.object({
   sessions: z.array(sessionSchema).max(100).default([]),
 });
 // Shared across goal schemas (Phase C, 4-step wizard).
+// WP-06 (đặc tả v2.2 §2.1): `subjectId`/`scopeKnowledgeIds`/`examType`/`name`/`nameIsCustom` mới.
+const EXAM_TYPES = ['midterm', 'final', 'retake', 'other'];
 const examFieldsShape = {
+  subjectId: objectId.optional(),
+  scopeKnowledgeIds: z.array(objectId).max(50).optional(),
+  examType: z.enum(EXAM_TYPES).optional(),
+  name: z.string().trim().max(200).optional(),
+  nameIsCustom: z.boolean().optional(),
   examName: z.string().trim().max(150).optional(),
   startDate: z.coerce.date().optional(),
   studyDays: z.number().int().min(1).max(180).optional(),
@@ -38,6 +49,7 @@ const examFieldsShape = {
   restDays: z.array(z.number().int().min(0).max(6)).optional(),
   documentIds: z.array(objectId).max(30).optional(),
   assetIds: z.array(objectId).max(30).optional(),
+  documentRoles: documentRolesSchema,
   examScope: z.string().trim().max(2000).optional(),
   examFormat: z.string().trim().max(100).optional(),
   selfReportedScore: z.number().min(0).max(10).optional(),
@@ -85,9 +97,15 @@ const activateGoalSchema = z.object({
   restDays: z.array(z.number().int().min(0).max(6)).optional(),
   documentIds: z.array(objectId).max(30).optional(),
   assetIds: z.array(objectId).max(30).optional(),
+  documentRoles: documentRolesSchema,
   examScope: z.string().trim().max(2000).optional(),
   examFormat: z.string().trim().max(100).optional(),
   selfReportedScore: z.number().min(0).max(10).optional(),
+  subjectId: objectId.optional(),
+  scopeKnowledgeIds: z.array(objectId).max(50).optional(),
+  examType: z.enum(EXAM_TYPES).optional(),
+  name: z.string().trim().max(200).optional(),
+  nameIsCustom: z.boolean().optional(),
 });
 
 const listQuerySchema = z.object({
@@ -135,6 +153,12 @@ const closeGoalSchema = z.object({
   closingNote: z.string().trim().max(1000).optional(),
 });
 
+// WP-12 (BR-N05.2).
+const rejectPlanSchema = z.object({
+  reason: z.enum(['too_heavy', 'too_little_time', 'wrong_scope', 'other']),
+  note: z.string().trim().max(500).optional(),
+});
+
 module.exports = {
   createSchema,
   sessionSchema,
@@ -145,6 +169,7 @@ module.exports = {
   activateGoalSchema,
   pauseGoalSchema,
   closeGoalSchema,
+  rejectPlanSchema,
   listQuerySchema,
   sessionsQuerySchema,
   dailyQuerySchema,

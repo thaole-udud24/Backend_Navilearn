@@ -42,4 +42,17 @@ describe('document AI', () => {
     expect(StudentDocument.find).toHaveBeenCalledWith(expect.objectContaining({ owner, status: 'active', processingStatus: 'READY' }));
     expect(Asset.find).toHaveBeenCalledWith(expect.objectContaining({ studentVisible: true, status: 'active' }));
   });
+
+  it('limits both private and published document candidates to the selected course concepts', async () => {
+    const owner = '507f1f77bcf86cd799439011';
+    const concepts = ['507f1f77bcf86cd799439012', '507f1f77bcf86cd799439013'];
+    config.getCurrentConfig.mockResolvedValue({ features: { qa: true, doc_analysis: true } });
+    ai.embedTexts.mockResolvedValue([[1, 0]]);
+    StudentDocument.find.mockReturnValue(modelCursor([]));
+    Asset.find.mockReturnValue(modelCursor([]));
+
+    await expect(retrieveContext(owner, 'question', concepts)).resolves.toEqual([]);
+    expect(StudentDocument.find).toHaveBeenLastCalledWith(expect.objectContaining({ owner, concept: { $in: concepts } }));
+    expect(Asset.find).toHaveBeenLastCalledWith(expect.objectContaining({ studentVisible: true, concept: { $in: concepts } }));
+  });
 });

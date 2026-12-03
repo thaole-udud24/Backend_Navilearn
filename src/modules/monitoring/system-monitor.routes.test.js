@@ -10,6 +10,8 @@ jest.mock('./system-monitor.service', () => ({
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+jest.mock('../../shared/access-session');
+
 const app = require('../../app');
 const service = require('./system-monitor.service');
 

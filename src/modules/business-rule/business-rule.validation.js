@@ -3,7 +3,7 @@ const { z } = require('zod');
 const createRuleSchema = z.object({
   ruleCode: z.string().min(2).max(50),
   name: z.string().min(1).max(250),
-  category: z.enum(['AI', 'RISK', 'REVISION', 'MASTERY', 'GENERAL']).default('GENERAL'),
+  category: z.enum(['AI', 'RISK', 'REVISION', 'MASTERY', 'GENERAL', 'PLANNING']).default('GENERAL'),
   value: z.any(),
   defaultValue: z.any().optional(),
   unit: z.string().max(20).optional().default(''),
@@ -27,7 +27,7 @@ const resetRuleSchema = z.object({
 const listQuerySchema = z.object({
   page: z.string().optional(),
   limit: z.string().optional(),
-  category: z.enum(['AI', 'RISK', 'REVISION', 'MASTERY', 'GENERAL']).optional(),
+  category: z.enum(['AI', 'RISK', 'REVISION', 'MASTERY', 'GENERAL', 'PLANNING']).optional(),
   search: z.string().optional(),
   isActive: z.enum(['true', 'false']).optional(),
 });

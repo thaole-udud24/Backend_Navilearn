@@ -7,6 +7,8 @@ const {
   generateTemplateDraft,
   generateStudyPlan,
   adminOverview,
+  askWithSource,
+  essayFeedback,
 } = require('./ai-assist.service');
 
 jest.mock('./ai-assist.model', () => ({
@@ -20,6 +22,8 @@ jest.mock('../../integrations/ai', () => ({ ask: jest.fn().mockResolvedValue({ a
 jest.mock('../knowledge/knowledge.model');
 jest.mock('../knowledge/knowledge.service');
 jest.mock('../planning/planning.service');
+jest.mock('../../shared/subjectFilter', () => ({ resolveSubjectConceptIds: jest.fn() }));
+jest.mock('../student-document/document-ai.service', () => ({ retrieveContext: jest.fn() }));
 // Keep the real criterionPoints math; only stub the DB lookup for the rubric-grading test below.
 jest.mock('../assessment-config/assessment-config.service', () => ({
   ...jest.requireActual('../assessment-config/assessment-config.service'),
@@ -27,6 +31,83 @@ jest.mock('../assessment-config/assessment-config.service', () => ({
 }));
 
 describe('ai-assist module', () => {
+  describe('student AI input and course scope', () => {
+    const Concept = require('../knowledge/knowledge.model');
+    const AiAssistItem = require('./ai-assist.model');
+    const { retrieveContext } = require('../student-document/document-ai.service');
+    const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+    const { askSchema, essayFeedbackSchema, generateQuestionSchema } = require('./ai-assist.validation');
+    const validate = require('../../middlewares/validate');
+    const subjectId = '123456789012345678901234';
+    const leafId = '123456789012345678901235';
+    const otherId = '123456789012345678901236';
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      resolveSubjectConceptIds.mockResolvedValue([subjectId, leafId]);
+      Concept.findOne.mockResolvedValue(null);
+      Concept.findById.mockResolvedValue(null);
+      retrieveContext.mockResolvedValue([]);
+    });
+
+    it('searches within the course and keeps the answer in its history when no concept matches', async () => {
+      await askWithSource('owner1', { question: 'Khái niệm là gì?', subjectId });
+
+      expect(Concept.findOne).toHaveBeenCalledWith(expect.objectContaining({ _id: { $in: [subjectId, leafId] } }));
+      expect(retrieveContext).toHaveBeenCalledWith('owner1', 'Khái niệm là gì?', [subjectId, leafId]);
+      expect(AiAssistItem.create).toHaveBeenCalledWith(expect.objectContaining({ concept: subjectId, kind: 'qa' }));
+    });
+
+    it('rejects a valid concept ID from a different course before looking it up', async () => {
+      await expect(askWithSource('owner1', { question: 'Khái niệm là gì?', subjectId, concept: otherId }))
+        .rejects.toMatchObject({ status: 400, code: 'CONCEPT_OUTSIDE_SUBJECT' });
+      expect(Concept.findById).not.toHaveBeenCalled();
+    });
+
+    it('returns a validation error for malformed concept IDs while accepting optional and assessment inputs', () => {
+      const next = jest.fn();
+      validate(askSchema)({ body: { question: 'Khái niệm là gì?', concept: 'Đạo hàm' } }, {}, next);
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400, code: 'VALIDATION_ERROR' }));
+      expect(askSchema.parse({ question: 'Khái niệm là gì?', concept: '' }).concept).toBeUndefined();
+      expect(askSchema.safeParse({ question: 'Khái niệm là gì?' }).success).toBe(true);
+      expect(askSchema.safeParse({ question: 'Gợi ý', concept: leafId, assessmentItemId: subjectId, questionId: otherId }).success)
+        .toBe(true);
+    });
+
+    it.each([undefined, '', 'tong-quat'])('returns 400 for a missing or invalid practice concept (%s)', (concept) => {
+      const next = jest.fn();
+      validate(generateQuestionSchema)({ body: { concept } }, {}, next);
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400, code: 'VALIDATION_ERROR' }));
+      expect(generateQuestionSchema.safeParse({ concept: leafId, assessmentItemId: otherId }).success).toBe(true);
+    });
+
+    it('uses the selected subject for essay feedback and history when no concept is supplied', async () => {
+      const mastery = require('../mastery/mastery.service');
+      const findRaw = jest.spyOn(mastery, 'findRaw').mockResolvedValue(null);
+      try {
+        await essayFeedback('owner1', { questionText: 'Giải thích', answerText: 'Câu trả lời', subjectId });
+        expect(resolveSubjectConceptIds).toHaveBeenCalledWith(subjectId, { id: 'owner1', role: 'student' });
+        expect(findRaw).toHaveBeenCalledWith('owner1', subjectId);
+        expect(AiAssistItem.create).toHaveBeenCalledWith(expect.objectContaining({ concept: subjectId, kind: 'essay_feedback' }));
+      } finally {
+        findRaw.mockRestore();
+      }
+    });
+
+    it('rejects essay identifiers that are malformed or outside the selected course', async () => {
+      const input = { questionText: 'Giải thích', answerText: 'Câu trả lời' };
+      const next = jest.fn();
+      validate(essayFeedbackSchema)({ body: { ...input, conceptId: 'bad-id', subjectId: 'bad-subject' } }, {}, next);
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400, errors: expect.arrayContaining([
+        expect.objectContaining({ field: 'conceptId' }), expect.objectContaining({ field: 'subjectId' }),
+      ]) }));
+      expect(essayFeedbackSchema.safeParse({ ...input, assessmentItemId: otherId, conceptId: leafId }).success).toBe(true);
+      await expect(essayFeedback('owner1', { ...input, subjectId, conceptId: otherId }))
+        .rejects.toMatchObject({ status: 400, code: 'CONCEPT_OUTSIDE_SUBJECT' });
+      expect(AiAssistItem.create).not.toHaveBeenCalled();
+    });
+  });
+
   it('scores an essay higher when it shares more words with the reference answer', async () => {
     const low = await gradeEssay('owner1', {
       conceptId: 'c1',

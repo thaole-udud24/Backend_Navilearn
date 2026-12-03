@@ -1,12 +1,17 @@
 const { z } = require('zod');
 const { ROLES } = require('../../shared/roles');
+const { MAX_LIMIT } = require('../../utils/pagination');
 const { passwordField, emailField } = require('./account.auth.validation');
 
 const roleEnum = z.enum(Object.values(ROLES));
+const positiveInteger = z.string().trim().regex(/^\d+$/).refine((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
+const pagination = {
+  page: positiveInteger.refine((value) => (Number(value) - 1) <= Math.floor(Number.MAX_SAFE_INTEGER / MAX_LIMIT)).optional(),
+  limit: positiveInteger.optional(),
+};
 
 const listQuerySchema = z.object({
-  page: z.string().optional(),
-  limit: z.string().optional(),
+  ...pagination,
   search: z.string().trim().max(100).optional(),
   role: roleEnum.optional(),
   status: z.enum(['active', 'locked', 'unverified']).optional(),
@@ -37,8 +42,7 @@ const lockSchema = z.object({
 });
 
 const auditQuerySchema = z.object({
-  page: z.string().optional(),
-  limit: z.string().optional(),
+  ...pagination,
   action: z.string().trim().max(60).optional(),
 });
 
