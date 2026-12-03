@@ -72,8 +72,23 @@ async function validateRelations(id, data) {
   }
 }
 
+// Siblings (same parentConcept) must not share a name — case-insensitive, trimmed — or the tree UI
+// shows two indistinguishable nodes under the same parent.
+async function assertNoDuplicateName(id, parentConcept, name) {
+  if (!name) return;
+  const filter = {
+    parentConcept: parentConcept ?? null,
+    name: { $regex: `^${escapeRegex(name.trim())}$`, $options: 'i' },
+    deletedAt: null,
+  };
+  if (id) filter._id = { $ne: id };
+  const dup = await Concept.findOne(filter);
+  if (dup) throw ApiError.conflict('Đã tồn tại kiến thức cùng tên trong cùng cấp', 'DUPLICATE_NAME');
+}
+
 async function create(ownerId, data) {
   await validateRelations(null, data);
+  await assertNoDuplicateName(null, data.parentConcept, data.name);
   return Concept.create({ owner: ownerId, createdBy: ownerId, ...data });
 }
 
@@ -123,8 +138,16 @@ async function updateStatus(id, requesterId, status) {
 async function update(id, requesterId, data) {
   await validateRelations(id, data);
   const item = await getById(id);
+  const nextParent = data.parentConcept !== undefined ? data.parentConcept : item.parentConcept;
+  await assertNoDuplicateName(id, nextParent, data.name ?? item.name);
+  const nameChanged = data.name !== undefined && data.name !== item.name;
   Object.assign(item, data, { updatedBy: requesterId });
   await item.save();
+  if (nameChanged) {
+    // SUBJ-04: lazy require — planning.service already requires this module, so a top-level
+    // require here would be circular.
+    await require('../planning/planning.service').refreshAutoNamesForConcept(id);
+  }
   return item;
 }
 

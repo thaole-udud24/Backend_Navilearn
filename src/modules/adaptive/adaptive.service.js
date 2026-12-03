@@ -315,8 +315,22 @@ async function replan(ownerId, planId, now = new Date()) {
   }
 
   // Cấp repath: không tự áp dụng được (thiếu quỹ hoặc dời quá xa) → tạo đề xuất mới, cần xác nhận.
-  // Supersede any previous unconfirmed proposal for the same plan.
+  // ADP-06: gọi replan() nhiều lần trong cùng ngày (ví dụ: cron chạy lại, SV bấm lại) phải trả về
+  // CHÍNH đề xuất đã tạo hôm nay, không tạo thêm bản mới — kể cả khi bước supersede dưới đây đã
+  // dọn dẹp các bản cũ, số đề xuất thực tế được tạo ra vẫn tăng lên mỗi lần gọi nếu không chặn ở đây.
   if (mongoose.isValidObjectId(ownerId) && mongoose.isValidObjectId(plan._id)) {
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const existingToday = await PlanningItem.findOne({
+      owner: ownerId,
+      status: 'proposed',
+      replaces: plan._id,
+      createdAt: { $gte: startOfDay },
+    }).sort({ createdAt: -1 });
+    if (existingToday) {
+      return { plan: existingToday, reason: existingToday.reason, shortfall, tier: 'repath' };
+    }
+    // Supersede any previous unconfirmed proposal for the same plan.
     await PlanningItem.updateMany(
       { owner: ownerId, status: 'proposed', replaces: plan._id },
       { status: 'superseded' },

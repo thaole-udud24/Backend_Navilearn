@@ -16,7 +16,12 @@ const router = express.Router();
 router.use(authenticate);
 router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.post('/', authorize(ROLES.STUDENT), validate(createSchema), ctrl.createCtrl);
-router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
+router.get(
+  '/:id',
+  authorize(ROLES.STUDENT, ROLES.ADMIN),
+  validate(idParamsSchema, 'params'),
+  ctrl.getCtrl,
+);
 router.patch(
   '/:id/status',
   authorize(ROLES.ADMIN),
@@ -24,6 +29,11 @@ router.patch(
   validate(updateStatusSchema),
   ctrl.updateStatusCtrl,
 );
-router.delete('/:id', validate(idParamsSchema, 'params'), ctrl.removeCtrl);
+router.delete(
+  '/:id',
+  authorize(ROLES.STUDENT, ROLES.ADMIN),
+  validate(idParamsSchema, 'params'),
+  ctrl.removeCtrl,
+);
 
 module.exports = router;

@@ -40,8 +40,9 @@ async function review(ownerId, cardId, grade) {
       const deck = await FlashcardDeckItem.findById(state.deck).select('concept');
       if (deck?.concept) {
         await masteryService
-          .upsertForAttempt(ownerId, deck.concept, 20, 'flashcard_leech')
-          .catch(() => {}); // không chặn việc treo thẻ nếu ghi Mastery lỗi
+          .upsertForAttempt(ownerId, deck.concept, 20, 'flashcard_leech', { evidenceType: 'flashcard_leech' })
+          // eslint-disable-next-line no-console
+          .catch((err) => console.error('[mastery] flashcard_leech evidence failed', err)); // không chặn việc treo thẻ nếu ghi Mastery lỗi
       }
     }
   } else {
@@ -161,4 +162,20 @@ async function unsuspend(ownerId, cardId) {
   return state;
 }
 
-module.exports = { getOrCreate, review, listDue, getStats, listSuspended, unsuspend };
+// WP-16 (BR-N11.2): "Sửa thẻ" on "Thẻ khó" — a student may edit the content of a card only while
+// it is suspended (leeching) for them; this still edits the shared FlashcardItem, same as the
+// admin editor, since "Thẻ khó" has no per-student copy of the content.
+async function updateCardContent(ownerId, cardId, { front, back }) {
+  const state = await CardState.findOne({ owner: ownerId, card: cardId });
+  if (!state) throw ApiError.notFound('Card state not found');
+  if (state.status !== 'suspended') throw ApiError.conflict('Thẻ này không bị treo', 'CARD_NOT_SUSPENDED');
+  const card = await FlashcardItem.findById(cardId);
+  if (!card) throw ApiError.notFound('Card not found');
+  if (front !== undefined) card.front = front;
+  if (back !== undefined) card.back = back;
+  card.updatedBy = ownerId;
+  await card.save();
+  return card;
+}
+
+module.exports = { getOrCreate, review, listDue, getStats, listSuspended, unsuspend, updateCardContent };

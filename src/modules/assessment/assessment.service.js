@@ -430,9 +430,13 @@ async function startQuickQuiz(ownerId, { concept, count = 5 } = {}) {
   }
   const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, Math.min(count, pool.length));
   const resolvedConcept = concept || picked[0].concept;
+  // Scope the title to the concept so the practice list (UC-ASM student "Trắc nghiệm luyện tập")
+  // doesn't show an indistinguishable wall of "Câu hỏi nhanh (auto)" rows across every subject.
+  const conceptDoc = await knowledgeService.getById(resolvedConcept).catch(() => null);
+  const title = conceptDoc ? `Câu hỏi nhanh — ${conceptDoc.name} (auto)` : 'Câu hỏi nhanh (auto)';
   return startAutoAttempt(ownerId, resolvedConcept, {
     kind: 'practice',
-    title: 'Câu hỏi nhanh (auto)',
+    title,
     passScore: 50,
     configQuestionIds: pool.map((q) => q._id),
     attemptQuestionIds: picked.map((q) => q._id),
