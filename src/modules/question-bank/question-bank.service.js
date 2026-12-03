@@ -29,9 +29,23 @@ function normalizeForDuplicateCheck(text) {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+// Same heuristic as findDuplicates (below): same-concept active question whose normalized text
+// matches exactly — blocks the near-duplicate at the point it would be created, not just in a
+// separate admin report nobody is forced to read.
+async function assertNoDuplicateText(concept, text, excludeId) {
+  if (!text) return;
+  const normalized = normalizeForDuplicateCheck(text);
+  const candidates = await QuestionItem.find({ concept, status: 'active' }).select('_id text');
+  const dup = candidates.find(
+    (q) => normalizeForDuplicateCheck(q.text) === normalized && String(q._id) !== String(excludeId),
+  );
+  if (dup) throw ApiError.conflict('Câu hỏi gần giống đã tồn tại trong ngân hàng', 'DUPLICATE_QUESTION');
+}
+
 async function create(ownerId, data) {
   const concept = await Concept.findById(data.concept);
   if (!concept) throw ApiError.badRequest('Concept not found', 'CONCEPT_NOT_FOUND');
+  await assertNoDuplicateText(data.concept, data.text);
   return QuestionItem.create({ owner: ownerId, createdBy: ownerId, ...data });
 }
 
@@ -54,7 +68,7 @@ async function list(query, requester) {
   }
   if (filter.status === undefined) delete filter.status;
   const [items, total] = await Promise.all([
-    QuestionItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    QuestionItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('concept', 'name'),
     QuestionItem.countDocuments(filter),
   ]);
   return { items: items.map((i) => stripAnswer(i, requester)), meta: buildMeta(page, limit, total) };
@@ -77,6 +91,9 @@ async function update(id, requesterId, data) {
   if (data.concept) {
     const concept = await Concept.findById(data.concept);
     if (!concept) throw ApiError.badRequest('Concept not found', 'CONCEPT_NOT_FOUND');
+  }
+  if (data.text !== undefined || data.concept !== undefined) {
+    await assertNoDuplicateText(data.concept ?? item.concept, data.text ?? item.text, id);
   }
   UPDATABLE_FIELDS.forEach((field) => {
     if (data[field] !== undefined) item[field] = data[field];
@@ -111,6 +128,15 @@ async function updateStatus(id, requesterId, status) {
 
 async function remove(id) {
   const item = await getRaw(id);
+  // Deleting a question still answered in a submitted/graded attempt would silently break that
+  // attempt's history (regrade, review screen) — refuse instead, same as knowledge.remove().
+  const referencedInSubmitted = await AssessmentItem.exists({ status: 'submitted', 'answers.question': id });
+  if (referencedInSubmitted) {
+    throw ApiError.conflict(
+      'Không thể xoá: câu hỏi đang được tham chiếu trong bài đã nộp',
+      'QUESTION_REFERENCED',
+    );
+  }
   await item.softDelete();
 }
 

@@ -252,6 +252,29 @@ async function confirm(id, requester) {
 // WP-12 (BR-N05.2): từ chối đề xuất — KHÔNG gọi lại AI; chỉ ghi lý do. Gợi ý điều chỉnh cụ thể
 // theo lý do (hạ quỹ dự kiến khi too_heavy, v.v.) để riêng cho tầng gọi (controller/FE) quyết định
 // có tạo lại ngay hay không — service chỉ chịu trách nhiệm đổi trạng thái đúng.
+// WP-12/BR-N05.2: "too_heavy" auto-regenerates a lighter proposal (-20% budget) from the same
+// catalog template, deliberately bypassing build-proposal's AI fallback so rejecting never
+// triggers a new AiRequest. "too_little_time"/"wrong_scope" need no server-side generation — the
+// client branches its own flow (increase minutes/push deadline, or back to scope step) off
+// `rejectReason` alone.
+async function regenerateLighterProposal(ownerId, goalId) {
+  const goal = await getOwnedGoal(goalId, { id: ownerId });
+  const scopeIds = (goal.scopeKnowledgeIds?.length ? goal.scopeKnowledgeIds : [goal.subjectId || goal.concept])
+    .filter(Boolean)
+    .map(String);
+  const PlanTemplateItem = require('../plan-template/plan-template.model');
+  const template = await PlanTemplateItem.findOne({ status: 'published', concept: { $in: scopeIds } }).sort({
+    updatedAt: -1,
+  });
+  if (!template || !goal.studyDays || !goal.minutesPerDay) return null;
+  const planTemplateService = require('../plan-template/plan-template.service');
+  const lighterBudget = {
+    studyDays: goal.studyDays,
+    minutesPerDay: Math.max(10, Math.round(goal.minutesPerDay * 0.8)),
+  };
+  return planTemplateService.apply(ownerId, template._id, goalId, lighterBudget);
+}
+
 async function reject(id, requester, { reason, note } = {}) {
   const item = await getOwned(id, requester);
   if (item.status !== 'proposed') throw ApiError.conflict('Plan is not awaiting confirmation');
@@ -260,6 +283,11 @@ async function reject(id, requester, { reason, note } = {}) {
   item.rejectNote = note ?? null;
   item.updatedBy = requester.id;
   await item.save();
+  if (item.rejectReason === 'too_heavy' && item.goal) {
+    await regenerateLighterProposal(requester.id, item.goal)
+      // eslint-disable-next-line no-console
+      .catch((err) => console.error('[reject] regenerateLighterProposal failed', err)); // không chặn việc từ chối nếu tạo lại đề xuất lỗi
+  }
   return withStageStatus(item);
 }
 
@@ -618,6 +646,17 @@ function syncGoalScopeFields(target) {
   return target;
 }
 
+// SUBJ-03: a draft saved/activated on an archived/inactive subject would leave the student
+// studying toward a môn học no longer offered.
+async function assertActiveConcept(conceptId) {
+  if (!conceptId) return;
+  const Concept = require('../knowledge/knowledge.model');
+  const concept = await Concept.findById(conceptId).select('status');
+  if (!concept || concept.status !== 'active') {
+    throw ApiError.badRequest('Môn học này không còn hoạt động', 'CONCEPT_NOT_ACTIVE');
+  }
+}
+
 const EXAM_TYPE_LABELS = { midterm: 'giữa kỳ', final: 'cuối kỳ', retake: 'thi lại', other: 'ôn thi' };
 
 // BR-N09: tên mục tiêu tự sinh; không đụng vào khi sinh viên đã sửa tay (`nameIsCustom`).
@@ -633,6 +672,21 @@ async function applyGoalName(goal) {
   const score = goal.targetScore != null ? goal.targetScore : '?';
   goal.name = `Chinh phục ${score} điểm ${subjectName} — ${examLabel}`;
   return goal;
+}
+
+// SUBJ-04: renaming a Concept (knowledge.service.update) must re-run applyGoalName for every
+// goal still using the auto-generated name, or those goals keep showing the subject's old name.
+async function refreshAutoNamesForConcept(conceptId) {
+  const goals = await PlanningGoal.find({
+    nameIsCustom: false,
+    $or: [{ concept: conceptId }, { subjectId: conceptId }],
+  });
+  await Promise.all(
+    goals.map(async (goal) => {
+      await applyGoalName(goal);
+      await goal.save();
+    }),
+  );
 }
 
 async function createGoal(ownerId, data) {
@@ -681,6 +735,7 @@ async function updateGoal(id, requester, data) {
   await assertOwnedDocuments(requester.id, data.documentIds);
   await assertActiveAssets(data.assetIds);
   Object.assign(goal, data, { updatedBy: requester.id });
+  if (data.name !== undefined) goal.nameIsCustom = true;
   applyDerivedStudyDays(goal);
   syncGoalScopeFields(goal);
   await applyGoalName(goal);
@@ -713,11 +768,13 @@ async function saveDraftGoal(ownerId, data) {
     Object.assign(draft, data, { updatedBy: ownerId });
     applyDerivedStudyDays(draft);
     syncGoalScopeFields(draft);
+    await assertActiveConcept(draft.concept);
     await applyGoalName(draft);
     await draft.save();
     saved = draft;
   } else {
     const doc = syncGoalScopeFields(applyDerivedStudyDays({ ...data }));
+    await assertActiveConcept(doc.concept);
     await applyGoalName(doc);
     saved = await PlanningGoal.create({
       owner: ownerId,
@@ -745,6 +802,7 @@ async function activateDraftGoal(ownerId, goalId, finalData) {
   Object.assign(goal, finalData, { updatedBy: ownerId });
   applyDerivedStudyDays(goal);
   syncGoalScopeFields(goal);
+  await assertActiveConcept(goal.concept);
   await applyGoalName(goal);
   const missing = ACTIVATE_REQUIRED_FIELDS.filter((f) => goal[f] === undefined || goal[f] === null || goal[f] === '');
   if (missing.length > 0) {
@@ -891,4 +949,5 @@ module.exports = {
   buildGoalSummary,
   archiveGoal,
   checkGoalOverlap,
+  refreshAutoNamesForConcept,
 };

@@ -70,6 +70,14 @@ const planSchema = new mongoose.Schema(
     // Trạng thái trước khi tự áp dụng — dùng để hoàn tác (snapshot sessions của plan TRƯỚC khi dời).
     undoSnapshot: { type: [sessionSchema], default: undefined },
 
+    // WP-09/12 (BR-N03.7): đèn khả thi quỹ thời gian, tính lúc tạo đề xuất bằng fitToBudget() —
+    // trước đây chỉ có ở plan-template preview(), chưa port sang Plan thật (PROP-17).
+    feasibility: { type: String, enum: ['green', 'yellow', 'red', null], default: null },
+    fitLog: {
+      type: [{ itemSeq: Number, action: String, reason: String }],
+      default: undefined,
+    },
+
     sessions: { type: [sessionSchema], default: [] },
   },
   { timestamps: true },

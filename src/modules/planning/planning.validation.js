@@ -18,7 +18,11 @@ const sessionSchema = z.object({
   lessonId: objectId.nullable().optional(),
 });
 
+// PERM-08: this endpoint is only for rescheduling/bookkeeping a session, not for rewriting its
+// content — picking (not .partial()-ing sessionSchema) so students can't smuggle in title,
+// chapterTitle, objectives, theoryContent, questions or concept through it.
 const updateSessionSchema = sessionSchema
+  .pick({ startAt: true, durationMin: true })
   .partial()
   .extend({
     status: z.enum(['done', 'cancelled']).optional(), // 'missed' is set by the system (AP-PLN-01)
@@ -38,7 +42,7 @@ const createSchema = z.object({
 const EXAM_TYPES = ['midterm', 'final', 'retake', 'other'];
 const examFieldsShape = {
   subjectId: objectId.optional(),
-  scopeKnowledgeIds: z.array(objectId).max(50).optional(),
+  scopeKnowledgeIds: z.array(objectId).min(1).max(50).optional(),
   examType: z.enum(EXAM_TYPES).optional(),
   name: z.string().trim().max(200).optional(),
   nameIsCustom: z.boolean().optional(),
@@ -83,7 +87,7 @@ const draftGoalSchema = z.object({
 const activateGoalSchema = z.object({
   concept: objectId,
   title: z.string().trim().min(1).max(200),
-  deadline: z.coerce.date(),
+  deadline: z.coerce.date().refine((d) => d > new Date(), 'deadline phải ở tương lai'),
   examName: z.string().trim().min(1).max(150),
   targetScore: z.number().min(0).max(10),
   // Optional at the schema level: when startDate is also sent, the service re-derives studyDays
@@ -102,7 +106,7 @@ const activateGoalSchema = z.object({
   examFormat: z.string().trim().max(100).optional(),
   selfReportedScore: z.number().min(0).max(10).optional(),
   subjectId: objectId.optional(),
-  scopeKnowledgeIds: z.array(objectId).max(50).optional(),
+  scopeKnowledgeIds: z.array(objectId).min(1).max(50).optional(),
   examType: z.enum(EXAM_TYPES).optional(),
   name: z.string().trim().max(200).optional(),
   nameIsCustom: z.boolean().optional(),

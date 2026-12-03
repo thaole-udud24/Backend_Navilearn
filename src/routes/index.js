@@ -1,6 +1,5 @@
 const express = require('express');
 const authRoutes = require('../modules/account/account.auth.routes');
-const templateRoutes = require('../modules/_template/_template.routes');
 const meRoutes = require('../modules/account/account.me.routes');
 const adminAccountRoutes = require('../modules/account/account.admin.routes');
 const assessmentConfigRoutes = require('../modules/assessment-config/assessment-config.routes');
@@ -45,8 +44,6 @@ router.get('/health', (req, res) =>
 );
 
 router.use('/auth', authRoutes);
-// TEMPLATE module mounted for demo; real modules register their router here the same way.
-router.use('/template-items', templateRoutes);
 router.use('/me', meRoutes);
 router.use('/admin', adminAccountRoutes);
 router.use('/assessment-config-items', assessmentConfigRoutes);

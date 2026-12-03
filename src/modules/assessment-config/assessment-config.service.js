@@ -4,6 +4,7 @@ const importBulk = require('../../utils/importBulk');
 const AssessmentConfigItem = require('./assessment-config.model');
 const Rubric = require('./rubric.model');
 const Concept = require('../knowledge/knowledge.model');
+const { getDescendantIds } = require('../knowledge/knowledge.service');
 const QuestionItem = require('../question-bank/question-bank.model');
 const { ROLES } = require('../../shared/roles');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
@@ -41,10 +42,12 @@ async function list(query, requester) {
     // may pass their own status filter (or none, to see every status).
     status: requester.role === ROLES.ADMIN ? query.status : 'active',
   };
-  if (query.concept && subjectIds) {
-    filter.concept = subjectIds.some((id) => String(id) === String(query.concept)) ? query.concept : null;
-  } else if (query.concept) {
-    filter.concept = query.concept;
+  if (query.concept) {
+    const conceptIds = await getDescendantIds(query.concept);
+    const matchingIds = subjectIds
+      ? conceptIds.filter((id) => subjectIds.some((sid) => String(sid) === String(id)))
+      : conceptIds;
+    filter.concept = matchingIds.length ? { $in: matchingIds } : null;
   } else if (subjectIds) {
     filter.concept = { $in: subjectIds };
   }

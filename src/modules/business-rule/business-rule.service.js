@@ -331,12 +331,22 @@ async function getPlanningParams() {
   return result;
 }
 
-// default rule if not exist in db
+// default rule if not exist in db — upserted per ruleCode (not just "collection empty") so a rule
+// added to DEFAULT_RULES after the DB was first seeded still gets created instead of 404ing forever.
+// Each upsert is atomic on the unique ruleCode index, so concurrent calls (e.g. several endpoints
+// hit on one page load) can't race into an E11000 duplicate-key error the way a find-then-insertMany
+// check would.
 async function ensureDefaultRules() {
-  const count = await BusinessRule.countDocuments();
-  if (count === 0) {
-    await BusinessRule.insertMany(DEFAULT_RULES);
-  }
+  await BusinessRule.bulkWrite(
+    DEFAULT_RULES.map((rule) => ({
+      updateOne: {
+        filter: { ruleCode: rule.ruleCode },
+        update: { $setOnInsert: rule },
+        upsert: true,
+      },
+    })),
+    { ordered: false },
+  );
 }
 
 async function listAll(query) {
@@ -371,6 +381,7 @@ async function getById(id) {
 }
 
 async function getByCode(ruleCode) {
+  await ensureDefaultRules();
   const item = await BusinessRule.findOne({ ruleCode: ruleCode.toUpperCase() });
   if (!item) throw ApiError.notFound(`Business rule ${ruleCode} not found`);
   return item;

@@ -85,7 +85,9 @@ describe('question-bank list() status filter (security)', () => {
   const { list } = require('./question-bank.service');
 
   beforeEach(() => {
-    QuestionItem.find.mockReturnValue({ sort: () => ({ skip: () => ({ limit: () => [] }) }) });
+    QuestionItem.find.mockReturnValue({
+      sort: () => ({ skip: () => ({ limit: () => ({ populate: () => [] }) }) }),
+    });
     QuestionItem.countDocuments.mockResolvedValue(0);
   });
 
