@@ -8,7 +8,6 @@ const AssetItem = require('../asset/asset.model');
 const knowledgeService = require('../knowledge/knowledge.service');
 const Concept = require('../knowledge/knowledge.model');
 const businessRuleService = require('../business-rule/business-rule.service');
-const NotificationItem = require('../notification/notification.model');
 const accountMeService = require('../account/account.me.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { dayRange } = require('../../utils/vnTime');

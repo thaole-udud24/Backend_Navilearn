@@ -2,7 +2,6 @@ const ApiError = require('../../utils/ApiError');
 const PlanTemplateItem = require('../plan-template/plan-template.model');
 const planTemplateService = require('../plan-template/plan-template.service');
 const planningService = require('./planning.service');
-const businessRuleService = require('../business-rule/business-rule.service');
 
 // WP-11 (BR-N04): MỘT đường tạo đề xuất, hệ thống tự quyết — sinh viên không chọn "cách tạo".
 // Bước 1: có mẫu `published` khớp phạm vi (`subjectId`/`scopeKnowledgeIds`) → dùng mẫu làm khung
