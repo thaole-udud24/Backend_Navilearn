@@ -115,6 +115,128 @@ const DEFAULT_RULES = [
       'Điểm Mastery tối thiểu để đạt level mastered (chỉ số nội bộ, không thuộc Learning State BR-39 trong BRD).',
     isActive: true,
   },
+  // WP-04 (đặc tả v2.2 mục 7): tham số cho engine lập kế hoạch/đề xuất/thích ứng. Giá trị đánh dấu
+  // "(giả định)" trong đặc tả — dùng mặc định ở đây cho tới khi BA có dữ liệu thực để chỉnh.
+  {
+    ruleCode: 'PLN-PROPOSAL-TEMPLATE-COVERAGE-MIN',
+    name: 'Độ phủ phạm vi tối thiểu để dùng mẫu làm khung (giả định)',
+    category: 'PLANNING',
+    value: 70,
+    defaultValue: 70,
+    unit: '%',
+    description: 'BR-N04.2: nếu mẫu đã publish phủ từ % này trở lên phạm vi mục tiêu thì dùng làm khung đề xuất.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-PROPOSAL-EXPIRE-DAYS',
+    name: 'Số ngày hết hạn đề xuất chưa phản hồi (giả định)',
+    category: 'PLANNING',
+    value: 7,
+    defaultValue: 7,
+    unit: 'ngày',
+    description: 'BR-N05.3: đề xuất (lộ trình + kế hoạch) chưa xác nhận/từ chối quá số ngày này tự chuyển expired.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-SCHEDULE-PROPOSAL-REMINDER-MIN',
+    name: 'Nhắc trong ứng dụng sau khi tạo đề xuất',
+    category: 'PLANNING',
+    value: 5,
+    defaultValue: 5,
+    unit: 'phút',
+    description: 'BR-54: giữ nguyên từ v2.1 — đề xuất chưa phản hồi sau số phút này được nhắc trong ứng dụng.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-PROPOSAL-REMINDER-PUSH-HOURS',
+    name: 'Nhắc đẩy thông báo sau khi tạo đề xuất (giả định)',
+    category: 'PLANNING',
+    value: 24,
+    defaultValue: 24,
+    unit: 'giờ',
+    description: 'BR-N05.4: đề xuất chưa phản hồi sau số giờ này được đẩy thông báo (ngoài nhắc trong ứng dụng).',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-REJECT-TOO-HEAVY-BUDGET-CUT-PCT',
+    name: 'Mức hạ quỹ khi tạo lại sau khi từ chối "quá nặng" (giả định)',
+    category: 'PLANNING',
+    value: 20,
+    defaultValue: 20,
+    unit: '%',
+    description: 'BR-N05.2: khi sinh viên từ chối đề xuất với lý do too_heavy, hạ quỹ thời gian dự kiến % này rồi lập lại.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-ADAPTIVE-CHECKPOINT-HOUR-LOCAL',
+    name: 'Giờ chạy đánh giá thích ứng cuối ngày (giả định)',
+    category: 'PLANNING',
+    value: 22,
+    defaultValue: 22,
+    unit: 'giờ (0-23, giờ địa phương sinh viên)',
+    description: 'BR-N06.1: thời điểm trong ngày engine thích ứng chạy đánh giá checkpoint, một lần/ngày/mục tiêu.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-RESCHEDULE-MAX-SHIFT-DAYS',
+    name: 'Số ngày dời tối đa mỗi buổi khi tự áp dụng reschedule (giả định)',
+    category: 'PLANNING',
+    value: 7,
+    defaultValue: 7,
+    unit: 'ngày',
+    description: 'BR-N06.2: cấp reschedule chỉ được tự áp dụng nếu mỗi session dời không quá số ngày này.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'PLN-RESCHEDULE-UNDO-HOURS',
+    name: 'Thời hạn hoàn tác sau khi tự dời lịch (giả định)',
+    category: 'PLANNING',
+    value: 24,
+    defaultValue: 24,
+    unit: 'giờ',
+    description: 'BR-N06.3: sinh viên có thể hoàn tác một lần tự-áp-dụng reschedule trong vòng số giờ này.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'AI-REQUEST-FAILED-TTL-DAYS',
+    name: 'TTL bản ghi AiRequest lỗi',
+    category: 'AI',
+    value: 30,
+    defaultValue: 30,
+    unit: 'ngày',
+    description: 'Đặc tả v2.2 §2.6: bản ghi AiRequest trạng thái failed bị xóa sau số ngày này.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'AI-DAILY-REQUEST-LIMIT',
+    name: 'Hạn mức gọi AI mỗi ngày mỗi người dùng (giả định — audit không nêu giá trị thật)',
+    category: 'AI',
+    value: 50,
+    defaultValue: 50,
+    unit: 'lượt/ngày',
+    description: 'v2.1 mục 3.0.2: hạn mức gọi AI mỗi ngày; audit không tìm thấy giá trị cấu hình thật, dùng mặc định tạm.',
+    isActive: true,
+  },
+  {
+    ruleCode: 'MASTERY-AI-HELP-WEIGHT',
+    name: 'Trọng số bằng chứng theo mức AI-help (giả định)',
+    category: 'MASTERY',
+    value: [1.0, 0.7, 0.3],
+    defaultValue: [1.0, 0.7, 0.3],
+    unit: 'hệ số theo aiHelpLevel 0/1/2',
+    description: 'BR-N07.3: trọng số bằng chứng Mastery theo aiHelpLevel 0 (không dùng AI) / 1 (giải thích sau nộp) / 2 (gợi ý trước khi nộp).',
+    isActive: true,
+  },
+  {
+    ruleCode: 'CARD-LEECH-THRESHOLD',
+    name: 'Ngưỡng leech (số lần quên liên tiếp trước khi treo thẻ)',
+    category: 'REVISION',
+    value: 8,
+    defaultValue: 8,
+    unit: 'lần quên liên tiếp',
+    description: 'BR-N11.1: thẻ ghi nhớ bị treo (suspended) sau số lần "Quên" liên tiếp này. Trước đây là hằng số LEECH_LAPSES cố định trong card-state.service.js.',
+    isActive: true,
+  },
 ];
 
 // Fallback dùng khi chưa có DB hoặc cho unit test không muốn hit DB (BR-38/BR-39).
@@ -163,6 +285,49 @@ async function getRiskThresholds() {
   }
   const mastery = await getThresholds();
   result['risk.weakMasteryPercent'] = mastery['mastery.developing'];
+  return result;
+}
+
+// WP-04 (đặc tả v2.2 mục 7): tham số engine lập kế hoạch/đề xuất/thích ứng + flashcard, một chỗ
+// đọc duy nhất với giá trị mặc định khi DB thiếu rule — cùng pattern getThresholds/getRiskThresholds.
+const PLANNING_PARAM_RULE_CODES = {
+  'proposal.template_coverage_min': 'PLN-PROPOSAL-TEMPLATE-COVERAGE-MIN',
+  'proposal.expire_days': 'PLN-PROPOSAL-EXPIRE-DAYS',
+  'schedule.proposal_reminder_min': 'PLN-SCHEDULE-PROPOSAL-REMINDER-MIN',
+  'proposal.reminder_push_hours': 'PLN-PROPOSAL-REMINDER-PUSH-HOURS',
+  'reject.too_heavy_budget_cut_pct': 'PLN-REJECT-TOO-HEAVY-BUDGET-CUT-PCT',
+  'adaptive.checkpoint_hour_local': 'PLN-ADAPTIVE-CHECKPOINT-HOUR-LOCAL',
+  'reschedule.max_shift_days': 'PLN-RESCHEDULE-MAX-SHIFT-DAYS',
+  'reschedule.undo_hours': 'PLN-RESCHEDULE-UNDO-HOURS',
+  'ai.request_failed_ttl_days': 'AI-REQUEST-FAILED-TTL-DAYS',
+  'ai.daily_request_limit': 'AI-DAILY-REQUEST-LIMIT',
+  'mastery.ai_help_weight': 'MASTERY-AI-HELP-WEIGHT',
+  'card.leech_threshold': 'CARD-LEECH-THRESHOLD',
+};
+const DEFAULT_PLANNING_PARAMS = {
+  'proposal.template_coverage_min': 70,
+  'proposal.expire_days': 7,
+  'schedule.proposal_reminder_min': 5,
+  'proposal.reminder_push_hours': 24,
+  'reject.too_heavy_budget_cut_pct': 20,
+  'adaptive.checkpoint_hour_local': 22,
+  'reschedule.max_shift_days': 7,
+  'reschedule.undo_hours': 24,
+  'ai.request_failed_ttl_days': 30,
+  'ai.daily_request_limit': 50,
+  'mastery.ai_help_weight': [1.0, 0.7, 0.3],
+  'card.leech_threshold': 8,
+};
+
+async function getPlanningParams() {
+  await ensureDefaultRules();
+  const codes = Object.values(PLANNING_PARAM_RULE_CODES);
+  const rows = await BusinessRule.find({ ruleCode: { $in: codes } });
+  const byCode = Object.fromEntries(rows.map((r) => [r.ruleCode, r.value]));
+  const result = { ...DEFAULT_PLANNING_PARAMS };
+  for (const [key, code] of Object.entries(PLANNING_PARAM_RULE_CODES)) {
+    if (byCode[code] !== undefined) result[key] = byCode[code];
+  }
   return result;
 }
 
@@ -228,6 +393,20 @@ const RULE_VALIDATORS = {
       v.every((n) => Number.isInteger(n) && n > 0) &&
       v.every((n, i) => i === 0 || n > v[i - 1])) ||
     'Phải là mảng số nguyên dương tăng dần',
+  'PLN-PROPOSAL-TEMPLATE-COVERAGE-MIN': (v) => (isNum(v) && v >= 0 && v <= 100) || 'Phải trong khoảng 0-100',
+  'PLN-PROPOSAL-EXPIRE-DAYS': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'PLN-SCHEDULE-PROPOSAL-REMINDER-MIN': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'PLN-PROPOSAL-REMINDER-PUSH-HOURS': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'PLN-REJECT-TOO-HEAVY-BUDGET-CUT-PCT': (v) => (isNum(v) && v >= 0 && v <= 100) || 'Phải trong khoảng 0-100',
+  'PLN-ADAPTIVE-CHECKPOINT-HOUR-LOCAL': (v) => (Number.isInteger(v) && v >= 0 && v <= 23) || 'Phải là số nguyên 0-23',
+  'PLN-RESCHEDULE-MAX-SHIFT-DAYS': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'PLN-RESCHEDULE-UNDO-HOURS': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'AI-REQUEST-FAILED-TTL-DAYS': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'AI-DAILY-REQUEST-LIMIT': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
+  'MASTERY-AI-HELP-WEIGHT': (v) =>
+    (Array.isArray(v) && v.length === 3 && v.every((n) => isNum(n) && n >= 0 && n <= 1)) ||
+    'Phải là mảng 3 số trong [0, 1] (mức aiHelpLevel 0/1/2)',
+  'CARD-LEECH-THRESHOLD': (v) => (Number.isInteger(v) && v >= 1) || 'Phải là số nguyên >= 1',
   'BR-12-NBA-WEIGHTS': (v) => {
     if (!v || typeof v !== 'object') return 'Phải là object trọng số';
     const keys = ['urgency', 'weakness', 'prerequisite'];
@@ -379,4 +558,7 @@ module.exports = {
   getRiskThresholds,
   DEFAULT_RISK_THRESHOLDS,
   RISK_THRESHOLD_RULE_CODES,
+  getPlanningParams,
+  DEFAULT_PLANNING_PARAMS,
+  PLANNING_PARAM_RULE_CODES,
 };

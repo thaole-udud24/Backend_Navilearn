@@ -242,7 +242,7 @@ async function login({ email, password }, ctx) {
     );
   }
 
-  const match = await bcrypt.compare(password, user.passwordHash);
+  const match = user.passwordHash ? await bcrypt.compare(password, user.passwordHash) : false;
   if (!match) {
     // A lock that already expired starts counting from zero again.
     if (user.lockUntil) {
@@ -327,6 +327,55 @@ async function resetPassword({ resetToken, password }) {
   if (updated.matchedCount !== 1) throw tokens.invalidResetTicket();
   await sessions.revokeAllSessions(user.id);
   return { reset: true };
+}
+
+async function verifyGoogleIdToken(idToken) {
+  if (!env.GOOGLE_CLIENT_ID) {
+    throw new ApiError(503, 'Đăng nhập Google chưa được cấu hình', 'GOOGLE_AUTH_NOT_CONFIGURED');
+  }
+  const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw ApiError.unauthorized('Xác thực Google không hợp lệ', 'GOOGLE_TOKEN_INVALID');
+  }
+  const payload = await res.json();
+  const verified = payload.email_verified === true || payload.email_verified === 'true';
+  if (payload.aud !== env.GOOGLE_CLIENT_ID || !verified || !payload.email || !payload.sub) {
+    throw ApiError.unauthorized('Token Google không hợp lệ hoặc email chưa xác minh', 'GOOGLE_TOKEN_INVALID');
+  }
+  return {
+    googleId: String(payload.sub),
+    email: String(payload.email).trim().toLowerCase(),
+    fullName: String(payload.name || payload.email.split('@')[0]).trim().slice(0, 100),
+    avatarUrl: payload.picture ? String(payload.picture) : null,
+  };
+}
+
+/** Signs in or creates a verified STUDENT account from a Google ID token. */
+async function googleAuth({ idToken }, ctx, verifier = verifyGoogleIdToken) {
+  const profile = await verifier(idToken);
+  let user = await User.findOne({ $or: [{ googleId: profile.googleId }, { email: profile.email }] });
+
+  if (user) {
+    if (!user.isActive) {
+      await logAttempt(user, profile.email, false, 'account_locked', ctx);
+      throw ApiError.forbidden('Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên');
+    }
+    if (!user.googleId) user.googleId = profile.googleId;
+    if (!user.emailVerified) user.emailVerified = true;
+    if (!user.avatarUrl && profile.avatarUrl) user.avatarUrl = profile.avatarUrl;
+  } else {
+    user = await User.create({
+      email: profile.email,
+      fullName: profile.fullName,
+      googleId: profile.googleId,
+      authProvider: 'google',
+      emailVerified: true,
+      avatarUrl: profile.avatarUrl,
+    });
+  }
+
+  return issueLogin(user, ctx);
 }
 
 async function me(userId) {

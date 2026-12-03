@@ -8,7 +8,9 @@ const adminRestrictionSchema = new mongoose.Schema({ claim: String, expiresAt: D
 const userSchema = new mongoose.Schema(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    passwordHash: { type: String, required: true },
+    passwordHash: { type: String, required: false, default: null },
+    googleId: { type: String, default: null, index: true },
+    authProvider: { type: String, enum: ['local', 'google'], default: 'local' },
     googleSubject: { type: String },
     fullName: { type: String, required: true, trim: true },
     role: { type: String, enum: Object.values(ROLES), default: ROLES.STUDENT },

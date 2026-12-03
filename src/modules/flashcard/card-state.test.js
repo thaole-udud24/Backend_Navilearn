@@ -1,5 +1,13 @@
 jest.mock('./card-state.model');
 jest.mock('./flashcard.model');
+// WP-04: leech threshold now comes from business-rule (DB-backed) instead of a hardcoded constant —
+// stub it so this unit test never touches a real Mongoose model/DB connection.
+jest.mock('../business-rule/business-rule.service', () => ({
+  getPlanningParams: jest.fn().mockResolvedValue({ 'card.leech_threshold': 8 }),
+}));
+// WP-16: suspending a card writes a weak Mastery evidence for its deck's concept — stub both the
+// deck lookup chain and masteryService so this unit test never touches a real Mongoose model/DB.
+jest.mock('../mastery/mastery.service', () => ({ upsertForAttempt: jest.fn().mockResolvedValue(undefined) }));
 
 describe('card-state validation', () => {
   const { reviewSchema } = require('./card-state.validation');
@@ -19,6 +27,7 @@ describe('card-state service', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    FlashcardDeckItem.findById.mockReturnValue({ select: () => Promise.resolve({ concept: 'concept1' }) });
   });
 
   it('getOrCreate makes a new card due immediately', async () => {
@@ -75,6 +84,20 @@ describe('card-state service', () => {
     expect(result.reps).toBe(0);
     expect(result.intervalDays).toBe(1);
     expect(result.status).toBe('learning');
+  });
+
+  // WP-04: the leech threshold is read from business-rule on every review (no restart needed to
+  // take effect) — lower it and confirm a card suspends sooner.
+  it('suspends sooner when card.leech_threshold is configured lower', async () => {
+    const businessRuleService = require('../business-rule/business-rule.service');
+    businessRuleService.getPlanningParams.mockResolvedValueOnce({ 'card.leech_threshold': 2 });
+    const existing = makeExistingState({ reps: 0, intervalDays: 1, status: 'learning', lapses: 1 });
+    CardState.findOne.mockResolvedValue(existing);
+
+    const result = await service.review(ownerId, cardId, 'again');
+
+    expect(result.lapses).toBe(2);
+    expect(result.status).toBe('suspended');
   });
 
   // Jest's automocking of flashcard.model.js gives FlashcardItem and FlashcardDeckItem the exact

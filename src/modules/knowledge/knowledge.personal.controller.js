@@ -3,6 +3,7 @@ const { ok, created, noContent } = require('../../utils/response');
 const personal = require('./knowledge.personal.service');
 const notes = require('./knowledge.note.service');
 const proposals = require('./knowledge.proposal.service');
+const aiRequestService = require('../ai-request/ai-request.service');
 
 // ---- structure ----
 const treeCtrl = asyncHandler(async (req, res) =>
@@ -46,9 +47,15 @@ const deleteNoteCtrl = asyncHandler(async (req, res) => {
 const listProposalsCtrl = asyncHandler(async (req, res) =>
   ok(res, await proposals.listProposals(req.params.subjectId, req.user.id, req.query)),
 );
-const generateProposalCtrl = asyncHandler(async (req, res) =>
-  created(res, await proposals.generateProposal(req.params.subjectId, req.user.id, req.body), 'AI đã đề xuất cấu trúc'),
-);
+const generateProposalCtrl = asyncHandler(async (req, res) => {
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    req.get('Idempotency-Key'),
+    'knowledge_proposal',
+    () => proposals.generateProposal(req.params.subjectId, req.user.id, req.body),
+  );
+  return created(res, payload, reused ? 'AI đã đề xuất cấu trúc (lần trước)' : 'AI đã đề xuất cấu trúc');
+});
 const confirmProposalCtrl = asyncHandler(async (req, res) =>
   ok(res, await proposals.confirmProposal(req.params.id, req.user.id), 'Đã xác nhận cấu trúc do AI đề xuất'),
 );

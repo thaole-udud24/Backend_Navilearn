@@ -1,6 +1,7 @@
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
-const { sendMail } = require('../../integrations/mailer');
+const mailer = require('../../integrations/mailer');
+const { buildOtpVerificationEmail, buildResetLinkEmail } = require('../../integrations/mailer/templates');
 const Token = require('./account.token.model');
 const { generateOtp, generateOpaqueToken, sha256, safeEqual } = require('./account.crypto');
 
@@ -90,19 +91,42 @@ async function consumeResetTicket(ticket) {
 
 function sendOtpMail(user, type, otp) {
   const isReset = type === TOKEN_TYPES.RESET_OTP;
-  return sendMail({
+  const baseUrl = env.FRONTEND_URL.replace(/\/$/, '');
+  const verifyUrl = isReset
+    ? `${baseUrl}/login`
+    : `${baseUrl}/login?verifyEmail=${encodeURIComponent(user.email)}`;
+
+  const { html, attachments } = buildOtpVerificationEmail({
+    fullName: user.fullName,
+    otp,
+    expiresMinutes: env.OTP_EXPIRES_MINUTES,
+    verifyUrl,
+    isReset,
+  });
+
+  return mailer.sendMail({
     to: user.email,
     subject: isReset ? 'NaviLearn - Mã đặt lại mật khẩu' : 'NaviLearn - Mã xác minh email',
     text: `Xin chào ${user.fullName},\n\nMã ${isReset ? 'đặt lại mật khẩu' : 'xác minh email'} của bạn là: ${otp}\nMã có hiệu lực trong ${env.OTP_EXPIRES_MINUTES} phút. Không chia sẻ mã này với bất kỳ ai.\n\nNếu bạn không yêu cầu, hãy bỏ qua email này.`,
+    html,
+    attachments,
   });
 }
 
 function sendResetLinkMail(user, ticket, minutes) {
   const link = `${env.FRONTEND_URL.replace(/\/$/, '')}/login?resetToken=${ticket}`;
-  return sendMail({
+  const { html, attachments } = buildResetLinkEmail({
+    fullName: user.fullName,
+    link,
+    minutes,
+  });
+
+  return mailer.sendMail({
     to: user.email,
     subject: 'NaviLearn - Đặt lại mật khẩu',
     text: `Xin chào ${user.fullName},\n\nQuản trị viên đã gửi cho bạn liên kết đặt lại mật khẩu (hiệu lực ${minutes} phút):\n${link}\n\nNếu bạn không yêu cầu, hãy bỏ qua email này.`,
+    html,
+    attachments,
   });
 }
 

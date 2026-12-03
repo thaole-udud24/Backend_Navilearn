@@ -45,6 +45,10 @@ const resetPasswordSchema = z.object({
   password,
 });
 
+const googleSchema = z.object({
+  idToken: z.string().min(10),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,

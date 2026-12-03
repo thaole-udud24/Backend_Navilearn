@@ -15,8 +15,10 @@ const TYPE_WEIGHT = {
 const AI_LEVEL_WEIGHT = [1.0, 0.9, 0.7, 0.4, 0.1];
 const TIME_DECAY_HALF_LIFE_DAYS = 30;
 
-// shortcut: no module yet records a per-attempt AI-help level (AIA/AIC scope), so evidence without
-// one defaults to aiLevel 0 (w_mức_AI = 1.0, i.e. "no AI help assumed"); upgrade once that pipeline exists.
+// WP-07 (đặc tả v2.2 BR-N07.3, trước đây là "shortcut: chưa có module ghi aiLevel" — đã sai từ khi
+// `ai-help.service.js: recordHelp()` bắt đầu ghi `AssessmentItem.aiHelpLevel` và
+// `assessment.service.js` truyền `aiLevel: attempt.aiHelpLevel` vào mastery ở cả initial_grading và
+// regrade). Evidence không có aiLevel (import cũ, placement...) vẫn mặc định 0 = "không dùng AI".
 function evidenceWeight({ evidenceType, aiLevel, at }) {
   const typeWeight = TYPE_WEIGHT[evidenceType] ?? TYPE_WEIGHT.practice;
   const aiWeight = AI_LEVEL_WEIGHT[aiLevel ?? 0] ?? AI_LEVEL_WEIGHT[0];
@@ -64,7 +66,7 @@ const DECAY_SCORE_FLOOR = 60;
 
 // BR-39: transition Learning State for the attempt that was just graded. `evidenceCount` is used as
 // the proxy for "ít nhất 2 bằng chứng" (attemptsCount after this attempt is applied by the caller).
-// `aiLevel` defaults to 0 (see evidenceWeight) so "mức AI không quá 1" holds until AI-help tracking exists.
+// `aiLevel` defaults to 0 (see evidenceWeight) for callers that don't pass it (placement, legacy data); normal attempts pass the real value from assessment.service.js.
 function nextLearningStateForAttempt(currentState, { score, evidenceCount, independentCheck, aiLevel = 0 }) {
   let state = currentState === 'DECAY_RISK' ? 'PRACTICING' : currentState; // "ôn lại" thoát DECAY_RISK
   if (state === 'LEARNING') state = 'PRACTICING'; // làm bài luyện tập đầu tiên
