@@ -33,7 +33,6 @@ const schema = z.object({
   // 404 from the API) — gemini-3.5-flash-lite is the current working replacement.
   GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
-  GOOGLE_CLIENT_ID: z.string().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
