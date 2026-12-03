@@ -37,4 +37,16 @@ const unsuspendCtrl = asyncHandler(async (req, res) => {
   return ok(res, item, 'Đã gỡ treo thẻ');
 });
 
-module.exports = { listDueCtrl, reviewCtrl, statsCtrl, listSuspendedCtrl, unsuspendCtrl };
+const updateCardContentCtrl = asyncHandler(async (req, res) => {
+  const item = await service.updateCardContent(req.user.id, req.params.cardId, req.body);
+  return ok(res, item, 'Đã cập nhật thẻ');
+});
+
+module.exports = {
+  listDueCtrl,
+  reviewCtrl,
+  statsCtrl,
+  listSuspendedCtrl,
+  unsuspendCtrl,
+  updateCardContentCtrl,
+};

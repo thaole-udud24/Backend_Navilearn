@@ -143,7 +143,13 @@ async function remove(id, requesterId) {
 // published template and publishing again just bumps `version` on the same record (see model).
 async function publish(id, requesterId, changeLog) {
   const item = await getById(id);
-  if (item.status === 'published') item.version += 1;
+  // update() always demotes 'published' back to 'draft' before a re-publish can happen, so by the
+  // time we get here status is never still 'published' — check whether this is a re-publish via
+  // publishedAt (set once and never cleared) instead of the current status.
+  if (item.publishedAt) {
+    if (!changeLog) throw ApiError.badRequest('changeLog bắt buộc khi xuất bản lại', 'CHANGELOG_REQUIRED');
+    item.version += 1;
+  }
   item.status = 'published';
   item.publishedAt = new Date();
   item.changeLog = changeLog ?? '';
@@ -165,7 +171,10 @@ async function archive(id, requesterId) {
 
 // UC-PLN-TPL-02: student picks a ready-made roadmap instead of building one by hand or asking the
 // AI (UC-PLN-AI-01) — same destination either way: a 'proposed' Plan the student still confirms.
-async function apply(ownerId, templateId, goalId) {
+// `budgetOverride` lets a caller (reject()'s too_heavy auto-regeneration — WP-12/BR-N05.2) fit
+// against a different studyDays/minutesPerDay than the goal's own, e.g. -20%, without touching the
+// goal's stored budget. Omit it for the normal apply-from-catalog path.
+async function apply(ownerId, templateId, goalId, budgetOverride) {
   const template = await getById(templateId);
   if (template.status !== 'published') throw ApiError.conflict('This template is no longer available');
 
@@ -175,6 +184,7 @@ async function apply(ownerId, templateId, goalId) {
     goal = await planningService.getOwnedGoal(goalId, { id: ownerId });
     fallbackConcept = goal.concept;
   }
+  const budget = budgetOverride ?? (goal ? { studyDays: goal.studyDays, minutesPerDay: goal.minutesPerDay } : null);
   if (!fallbackConcept)
     throw ApiError.badRequest(
       'No concept to apply this template to — pick a goal or a concept-specific template',
@@ -186,13 +196,13 @@ async function apply(ownerId, templateId, goalId) {
   // đổi nguồn seq ở đây, không đổi gì khác). Không có goal (áp mẫu không gắn mục tiêu) → giữ nguyên
   // toàn bộ như trước, không co giãn được vì không có quỹ để so.
   let fitResult = null;
-  if (goal?.studyDays && goal?.minutesPerDay) {
+  if (budget?.studyDays && budget?.minutesPerDay) {
     const budgetItems = template.steps.map((s, idx) => ({
       seq: idx,
       priorityTier: s.priorityTier || 'standard',
       estMinutes: s.durationMin,
     }));
-    fitResult = fitToBudget(budgetItems, { studyDays: goal.studyDays, minutesPerDay: goal.minutesPerDay });
+    fitResult = fitToBudget(budgetItems, budget);
   }
   const keptSeqs = fitResult ? new Set(fitResult.items.map((i) => i.seq)) : null;
 
@@ -230,10 +240,10 @@ async function apply(ownerId, templateId, goalId) {
     status: 'proposed',
     goal: goalId ?? null,
     sessions,
+    ...(fitResult ? { feasibility: fitResult.feasibility, fitLog: fitResult.fitLog } : {}),
   });
 
-  // Additive (không đổi contract cũ): FE Xem-trước có thể dùng fitLog/feasibility khi sẵn sàng;
-  // chưa dùng tới thì các field này chỉ nằm im trong response.
+  // PROP-17: feasibility/fitLog are now persisted on the plan itself (above), not just this response.
   return fitResult
     ? { ...plan, fitLog: fitResult.fitLog, feasibility: fitResult.feasibility, missingMinutes: fitResult.missingMinutes }
     : plan;

@@ -109,7 +109,9 @@ describe('getRiskThresholds (B14 → N9 wiring)', () => {
   it('merges configured RISK/MASTERY rule values over the defaults', async () => {
     const service = require('./business-rule.service');
     const BusinessRule = require('./business-rule.model');
-    jest.spyOn(BusinessRule, 'countDocuments').mockResolvedValue(1); // skip re-seeding defaults
+    // ensureDefaultRules now upserts per-ruleCode via bulkWrite rather than insertMany — stub it as
+    // a no-op to keep this a pure unit test (no re-seeding).
+    jest.spyOn(BusinessRule, 'bulkWrite').mockResolvedValue({});
     // getRiskThresholds and the getThresholds() it calls internally both query via BusinessRule.find —
     // one mock covering every rule code needed by either read keeps this a single, simple stub.
     jest.spyOn(BusinessRule, 'find').mockResolvedValue([
@@ -126,6 +128,6 @@ describe('getRiskThresholds (B14 → N9 wiring)', () => {
     });
 
     BusinessRule.find.mockRestore();
-    BusinessRule.countDocuments.mockRestore();
+    BusinessRule.bulkWrite.mockRestore();
   });
 });

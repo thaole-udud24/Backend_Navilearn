@@ -15,4 +15,17 @@ const cardIdParamsSchema = z.object({ cardId: objectId });
 
 const reviewSchema = z.object({ grade: z.enum(['again', 'hard', 'good', 'easy']) });
 
-module.exports = { dueQuerySchema, statsQuerySchema, cardIdParamsSchema, reviewSchema };
+const updateCardContentSchema = z
+  .object({
+    front: z.string().trim().min(1).max(1000).optional(),
+    back: z.string().trim().min(1).max(1000).optional(),
+  })
+  .refine((data) => data.front !== undefined || data.back !== undefined, 'Cần ít nhất một trong front/back');
+
+module.exports = {
+  dueQuerySchema,
+  statsQuerySchema,
+  cardIdParamsSchema,
+  reviewSchema,
+  updateCardContentSchema,
+};
