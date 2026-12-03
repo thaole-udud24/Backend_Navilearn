@@ -120,3 +120,25 @@ describe('broadcastCreate (B9)', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe('notification.controller listCtrl', () => {
+  const service = require('./notification.service');
+  const { listCtrl } = require('./notification.controller');
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('scopes notification list to req.user.id even for admin users', async () => {
+    const spy = jest.spyOn(service, 'listForOwner').mockResolvedValue({
+      items: [],
+      meta: { page: 1, limit: 8, total: 0, totalPages: 0 },
+    });
+    const listAllSpy = jest.spyOn(service, 'listAll');
+    const req = { user: { id: 'admin1', role: 'admin' }, query: { limit: 8 } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+    await listCtrl(req, res, jest.fn());
+
+    expect(spy).toHaveBeenCalledWith('admin1', { limit: 8 });
+    expect(listAllSpy).not.toHaveBeenCalled();
+  });
+});
