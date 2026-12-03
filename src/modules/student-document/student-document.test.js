@@ -188,7 +188,9 @@ describe('student-document service', () => {
       expect.objectContaining({
         owner: 'student1',
         title: 'Đề cương',
-        documentRole: 'SUPPLEMENT',
+        // WP-10: documentRole is now guessed from the title (classifyDocumentRole) when not given
+        // explicitly — "Đề cương" correctly classifies as SYLLABUS, not the old blind SUPPLEMENT default.
+        documentRole: 'SYLLABUS',
         fileUrl: '/uploads/student-documents/f.pdf',
         originalName: 'De cuong.pdf',
         mimeType: 'application/pdf',

@@ -302,3 +302,49 @@ describe('access control', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('verification email templates', () => {
+  it('renders responsive verification HTML with escaped user data, OTP, and CTA', () => {
+    const { buildOtpVerificationEmail } = require('../../integrations/mailer/templates');
+    const { html } = buildOtpVerificationEmail({
+      fullName: 'Nguyễn <script>alert(1)</script> An',
+      otp: '482910',
+      expiresMinutes: 10,
+      verifyUrl: 'http://localhost:5173/login?verifyEmail=an%40ptit.edu.vn',
+      isReset: false,
+    });
+
+    expect(html).toContain('NaviLearn');
+    expect(html).toContain('482910');
+    expect(html).toContain('10 phút');
+    expect(html).toContain('http://localhost:5173/login?verifyEmail=an%40ptit.edu.vn');
+    expect(html).toContain('Xác nhận email ngay');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('v:roundrect');
+  });
+
+  it('sendOtpMail sends both text fallback and HTML email with verifyEmail CTA', async () => {
+    const mailer = require('../../integrations/mailer');
+    const { sendOtpMail, TOKEN_TYPES } = require('./account.token.service');
+    const sendSpy = jest.spyOn(mailer, 'sendMail').mockResolvedValue({ messageId: 'mock-id' });
+
+    await sendOtpMail(
+      { email: 'student@stu.ptit.edu.vn', fullName: 'Minh Anh' },
+      TOKEN_TYPES.VERIFY_EMAIL,
+      '739201',
+    );
+
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    const payload = sendSpy.mock.calls[0][0];
+    expect(payload.to).toBe('student@stu.ptit.edu.vn');
+    expect(payload.subject).toBe('NaviLearn - Mã xác minh email');
+    expect(payload.text).toContain('739201');
+    expect(payload.html).toContain('Minh Anh');
+    expect(payload.html).toContain('739201');
+    expect(payload.html).toContain('/login?verifyEmail=student%40stu.ptit.edu.vn');
+    expect(Array.isArray(payload.attachments)).toBe(true);
+
+    sendSpy.mockRestore();
+  });
+});

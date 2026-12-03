@@ -29,8 +29,11 @@ const schema = z.object({
   STORAGE_UPLOAD_DIR: z.string().default('uploads'),
   BACKUP_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  // gemini-2.5-flash was retired by Google ("no longer available to new users" — confirmed live
+  // 404 from the API) — gemini-3.5-flash-lite is the current working replacement.
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
+  GOOGLE_CLIENT_ID: z.string().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),

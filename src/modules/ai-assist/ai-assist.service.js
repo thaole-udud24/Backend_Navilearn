@@ -62,6 +62,25 @@ const MCQ_FORMAT_INSTRUCTIONS =
 
 // UC-AIA-05: folds the student's current Learning State into the prompt so explanations/answers land
 // at the right depth instead of being generic.
+// Doc §3.0.2 point 11: an AI call that errors (timeout, bad key, feature disabled...) must still
+// show up somewhere auditable instead of vanishing — logs a failure row with the real ApiError
+// code/message, then rethrows unchanged so the caller's existing error handling is untouched.
+async function askOrLogFailure(ownerId, conceptId, kind, prompt) {
+  try {
+    return await ai.ask(prompt, kind, ownerId);
+  } catch (error) {
+    await AiAssistItem.create({
+      owner: ownerId,
+      concept: conceptId ?? null,
+      kind,
+      prompt,
+      valid: false,
+      errorCode: error.code || error.message || 'UNKNOWN_ERROR',
+    });
+    throw error;
+  }
+}
+
 async function buildPersonalizationContext(ownerId, conceptId) {
   if (!conceptId || !mongoose.Types.ObjectId.isValid(conceptId)) return '';
   const record = await masteryService.findRaw(ownerId, conceptId);
@@ -77,7 +96,7 @@ async function generateDraft(ownerId, { concept: conceptId, difficulty = 'medium
   if (kind === 'practice_question') {
     await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, conceptId);
   }
-  const { answer } = await ai.ask(prompt, kind);
+  const { answer } = await askOrLogFailure(ownerId, conceptId, kind, prompt);
   const { valid, text, options } = validateGeneratedQuestionShape(answer);
 
   const log = await AiAssistItem.create({
@@ -129,7 +148,7 @@ async function gradeEssay(ownerId, { conceptId, referenceAnswer, studentText }) 
   const prompt = `Grade this student answer against the reference answer and give short feedback.\nReference: ${referenceAnswer}\nStudent: ${studentText}${rubricText}`;
   let feedback;
   try {
-    ({ answer: feedback } = await ai.ask(prompt, 'grade_essay'));
+    ({ answer: feedback } = await ai.ask(prompt, 'grade_essay', ownerId));
   } catch (err) {
     // Keep deterministic essay scoring available when only AI feedback is disabled.
     if (err.code !== 'AI_FEATURE_DISABLED') throw err;
@@ -164,7 +183,7 @@ async function essayFeedback(ownerId, { conceptId, subjectId, questionText, answ
   await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, feedbackConceptId);
   const personalization = await buildPersonalizationContext(ownerId, feedbackConceptId);
   const prompt = `Give short, constructive feedback on this essay answer.\nQuestion: ${questionText}\nAnswer: ${answerText}\n${personalization}`;
-  const { answer: feedback } = await ai.ask(prompt, 'essay_feedback');
+  const { answer: feedback } = await ai.ask(prompt, 'essay_feedback', ownerId);
   await AiAssistItem.create({
     owner: ownerId,
     concept: feedbackConceptId ?? null,
@@ -228,10 +247,10 @@ async function askWithSource(ownerId, { question, concept: conceptId, subjectId,
       chunks.map((chunk, i) => `[${i + 1}] ${chunk.label}, đoạn ${chunk.ordinal}: ${chunk.text.slice(0, 600)}`).join('\n')
     : '';
   let includedDocs = useDocs;
-  const { answer } = await ai.ask(prompt + context, 'qa').catch((error) => {
+  const { answer } = await ai.ask(prompt + context, 'qa', ownerId).catch((error) => {
     if (!useDocs || error.code !== 'AI_PROMPT_TOO_LONG') throw error;
     includedDocs = false;
-    return ai.ask(prompt, 'qa');
+    return ai.ask(prompt, 'qa', ownerId);
   });
 
   const sources = concept ? [{ concept: concept.id, label: concept.name }] : [];
@@ -274,7 +293,7 @@ async function explainWrong(ownerId, { assessmentItemId, question: questionId })
   const studentAnswer =
     answer.essayText || (question.options?.[answer.selectedOptionIndex]?.text ?? '(no answer)');
   const prompt = `Explain why this answer is wrong and guide the student to the right idea, with a source reference.\nQuestion: ${question.text}\nStudent answer: ${studentAnswer}\nReference answer: ${question.referenceAnswer || question.options?.find((o) => o.isCorrect)?.text || ''}\n${personalization}`;
-  const { answer: explanation } = await ai.ask(prompt, 'explain_wrong');
+  const { answer: explanation } = await ai.ask(prompt, 'explain_wrong', ownerId);
 
   await AiAssistItem.create({
     owner: ownerId,
@@ -300,7 +319,7 @@ async function generateConceptDraft(ownerId, { topic }) {
     'NAME: <tên khái niệm, ngắn gọn>\n' +
     'DESCRIPTION: <mô tả ngắn 1-2 câu>';
 
-  const { answer } = await ai.ask(prompt, 'generate_concept');
+  const { answer } = await askOrLogFailure(ownerId, null, 'generate_concept', prompt);
   const lines = String(answer || '')
     .split('\n')
     .map((l) => l.trim());
@@ -358,7 +377,7 @@ async function generateTemplateDraft(ownerId, { topic, conceptId, sessionCount =
     'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
     'DAY: <số ngày kể từ lúc bắt đầu, 1-60> | DURATION: <phút, 15-120> | THEORY: <tóm tắt lý thuyết ngắn 1-2 câu> | NOTE: <hoạt động ngắn bằng tiếng Việt>';
 
-  const { answer } = await ai.ask(prompt, 'generate_template');
+  const { answer } = await askOrLogFailure(ownerId, conceptId ?? null, 'generate_template', prompt);
   let steps = parseGeneratedTemplateSteps(answer);
   const valid = steps.length > 0;
 
@@ -449,7 +468,7 @@ async function generateStudyPlan(ownerId, goalId) {
     'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
     `DAY: <số ngày kể từ hôm nay, 1-60> | DURATION: <phút, 15-120>${conceptFieldFormat} | NOTE: <hoạt động ngắn bằng tiếng Việt>`;
 
-  const { answer } = await ai.ask(prompt, 'generate_plan');
+  const { answer } = await askOrLogFailure(ownerId, goal.concept, 'generate_plan', prompt);
   let parsed = parseGeneratedSessions(answer, leafIds);
   const valid = parsed.length > 0;
 

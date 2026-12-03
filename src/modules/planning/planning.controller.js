@@ -1,6 +1,9 @@
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./planning.service');
+const { buildProposal } = require('./build-proposal.service');
+const adaptiveService = require('../adaptive/adaptive.service');
+const aiRequestService = require('../ai-request/ai-request.service');
 
 const createCtrl = asyncHandler(async (req, res) => {
   const item = await service.create(req.user.id, req.body);
@@ -35,6 +38,12 @@ const getCtrl = asyncHandler(async (req, res) => {
 const confirmCtrl = asyncHandler(async (req, res) => {
   const item = await service.confirm(req.params.id, req.user);
   return ok(res, item, 'Plan confirmed');
+});
+
+// WP-12 (BR-N05.2).
+const rejectCtrl = asyncHandler(async (req, res) => {
+  const item = await service.reject(req.params.id, req.user, req.body);
+  return ok(res, item, 'Đã từ chối đề xuất');
 });
 
 const removeCtrl = asyncHandler(async (req, res) => {
@@ -127,6 +136,24 @@ const archiveGoalCtrl = asyncHandler(async (req, res) => {
   return ok(res, goal, 'Goal archived');
 });
 
+// WP-14 (BR-N06.3): hoàn tác một lượt tự-dời-lịch.
+const undoRescheduleCtrl = asyncHandler(async (req, res) => {
+  const plan = await adaptiveService.undoReschedule(req.user.id, req.params.id);
+  return ok(res, plan, 'Đã hoàn tác dời lịch');
+});
+
+// WP-11 (BR-N04): một đường tạo đề xuất — có thể gọi AI bên trong (nhánh không có mẫu khớp) nên
+// vẫn cần Idempotency-Key như các endpoint sinh AI khác.
+const createProposalCtrl = asyncHandler(async (req, res) => {
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    req.get('Idempotency-Key'),
+    'build_proposal',
+    () => buildProposal(req.user.id, req.params.id),
+  );
+  return created(res, payload, reused ? 'Đề xuất đã có từ trước' : 'Đã tạo đề xuất lộ trình');
+});
+
 module.exports = {
   createCtrl,
   listCtrl,
@@ -135,6 +162,7 @@ module.exports = {
   getDailyPlanRangeCtrl,
   getCtrl,
   confirmCtrl,
+  rejectCtrl,
   addSessionCtrl,
   updateSessionCtrl,
   submitSessionQuizCtrl,
@@ -152,4 +180,6 @@ module.exports = {
   resumeGoalCtrl,
   closeGoalCtrl,
   archiveGoalCtrl,
+  createProposalCtrl,
+  undoRescheduleCtrl,
 };

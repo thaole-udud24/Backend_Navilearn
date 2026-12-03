@@ -10,6 +10,7 @@ const User = require('../account/account.auth.model');
 const planningService = require('../planning/planning.service');
 const { createSchema } = require('./plan-template.validation');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+const { fitToBudget } = require('../planning/fit-to-budget.service');
 
 async function assertConceptExists(conceptId) {
   if (!conceptId) return;
@@ -120,6 +121,13 @@ async function update(id, requesterId, data) {
     const effectiveConcept = data.concept !== undefined ? data.concept : (item.concept?._id ?? item.concept);
     await assertStepQuestionsValid(effectiveConcept, data.steps);
   }
+  // No immutable per-version history exists yet (see model), so editing a published template's
+  // content in place would silently change what's shown to students who haven't applied it yet,
+  // with no version bump/changeLog. Demote it back to draft instead — publish() already requires
+  // an explicit call (and bumps `version`) to go live again, which is where a changeLog belongs.
+  if (item.status === 'published' && (data.steps || data.title !== undefined)) {
+    item.status = 'draft';
+  }
   Object.assign(item, data, { updatedBy: requesterId });
   await item.save();
   return item;
@@ -162,8 +170,9 @@ async function apply(ownerId, templateId, goalId) {
   if (template.status !== 'published') throw ApiError.conflict('This template is no longer available');
 
   let fallbackConcept = template.concept?._id ?? template.concept;
+  let goal = null;
   if (goalId) {
-    const goal = await planningService.getOwnedGoal(goalId, { id: ownerId });
+    goal = await planningService.getOwnedGoal(goalId, { id: ownerId });
     fallbackConcept = goal.concept;
   }
   if (!fallbackConcept)
@@ -171,6 +180,21 @@ async function apply(ownerId, templateId, goalId) {
       'No concept to apply this template to — pick a goal or a concept-specific template',
       'NO_CONCEPT',
     );
+
+  // WP-09 (BR-N03): co giãn số bước theo quỹ thời gian thật của mục tiêu — dùng vị trí trong mảng
+  // làm `seq` tạm (steps chưa có seq riêng, xem đặc tả v2.2 §2.5 — để khi WP-08 thêm seq thật thì
+  // đổi nguồn seq ở đây, không đổi gì khác). Không có goal (áp mẫu không gắn mục tiêu) → giữ nguyên
+  // toàn bộ như trước, không co giãn được vì không có quỹ để so.
+  let fitResult = null;
+  if (goal?.studyDays && goal?.minutesPerDay) {
+    const budgetItems = template.steps.map((s, idx) => ({
+      seq: idx,
+      priorityTier: s.priorityTier || 'standard',
+      estMinutes: s.durationMin,
+    }));
+    fitResult = fitToBudget(budgetItems, { studyDays: goal.studyDays, minutesPerDay: goal.minutesPerDay });
+  }
+  const keptSeqs = fitResult ? new Set(fitResult.items.map((i) => i.seq)) : null;
 
   // Real leaf concept per session: a step linked to a Thư viện bài học lesson inherits THAT lesson's
   // own leaf Concept (set by the Admin when authoring it) instead of the template's root subject —
@@ -180,8 +204,9 @@ async function apply(ownerId, templateId, goalId) {
   const lessons = lessonIds.length ? await LessonItem.find({ _id: { $in: lessonIds } }) : [];
   const conceptByLessonId = new Map(lessons.map((l) => [String(l._id), l.concept]));
 
-  const sessions = template.steps.map(
-    ({ dayOffset, durationMin, title, chapterTitle, note, objectives, theoryContent, questions, lessonId }) => {
+  const sessions = template.steps
+    .filter((_, idx) => !keptSeqs || keptSeqs.has(idx))
+    .map(({ dayOffset, durationMin, title, chapterTitle, note, objectives, theoryContent, questions, lessonId }) => {
       const startAt = new Date();
       startAt.setDate(startAt.getDate() + dayOffset);
       startAt.setHours(19, 0, 0, 0);
@@ -198,15 +223,42 @@ async function apply(ownerId, templateId, goalId) {
         questions,
         lessonId: lessonId ?? null,
       };
-    },
-  );
+    });
 
-  return planningService.create(ownerId, {
+  const plan = await planningService.create(ownerId, {
     title: `${template.title} (từ lộ trình mẫu)`,
     status: 'proposed',
     goal: goalId ?? null,
     sessions,
   });
+
+  // Additive (không đổi contract cũ): FE Xem-trước có thể dùng fitLog/feasibility khi sẵn sàng;
+  // chưa dùng tới thì các field này chỉ nằm im trong response.
+  return fitResult
+    ? { ...plan, fitLog: fitResult.fitLog, feasibility: fitResult.feasibility, missingMinutes: fitResult.missingMinutes }
+    : plan;
+}
+
+// WP-09 / BR-N12.3 "Xem như sinh viên": Admin thử một quỹ thời gian giả định, xem fitToBudget() sẽ
+// giữ/loại mục nào — KHÔNG tạo Plan nào, chỉ tính toán. Chạy được ở cả draft và published.
+async function preview(id, { studyDays, minutesPerDay }) {
+  const template = await getById(id);
+  const budgetItems = template.steps.map((s, idx) => ({
+    seq: idx,
+    priorityTier: s.priorityTier || 'standard',
+    estMinutes: s.durationMin,
+  }));
+  const result = fitToBudget(budgetItems, { studyDays, minutesPerDay });
+  const stepsBySeq = new Map(template.steps.map((s, idx) => [idx, s]));
+  return {
+    ...result,
+    items: result.items.map((i) => ({
+      seq: i.seq,
+      title: stepsBySeq.get(i.seq)?.title,
+      priorityTier: i.priorityTier,
+      estMinutes: i.estMinutes,
+    })),
+  };
 }
 
 // Re-copies the current published lesson content into an already-linked step — useful once the
@@ -249,6 +301,7 @@ module.exports = {
   publish,
   archive,
   apply,
+  preview,
   syncStepFromLesson,
   importBulk: importBulkTemplates,
   exportAll,

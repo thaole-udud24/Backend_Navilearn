@@ -7,6 +7,7 @@ const PlanningGoal = require('../planning/planning.goal.model');
 const Concept = require('../knowledge/knowledge.model');
 const knowledgeService = require('../knowledge/knowledge.service');
 const notificationService = require('../notification/notification.service');
+const businessRuleService = require('../business-rule/business-rule.service');
 const { VN_OFFSET_MS, dayRange } = require('../../utils/vnTime');
 const AdaptiveActivity = require('./adaptive.model');
 const { rankActivities, computePriority, buildActivity, explain } = require('./adaptive.priority');
@@ -231,27 +232,53 @@ async function checkReplan(ownerId, planId, now = new Date()) {
   return { needed: missed.length > 0, missedCount: missed.length };
 }
 
-// AP-ADP-03: re-rank the unfinished sessions of a plan by BR-40 priority (BR-13) and propose a new plan.
-// Preserves full session metadata and done sessions, prevents duplicate proposals, and schedules
-// in UTC+7 respecting goal.minutesPerDay, restDays and deadline.
+const DAY_MS_ADP = 86400000;
+
+// WP-14 (BR-N06.2): cấp `reschedule` chỉ đổi `startAt` của session đã có (sửa tại chỗ, giữ nguyên
+// `_id`/`seq`/mọi nội dung khác) — không tạo plan mới, không cần sinh viên xác nhận. Điều kiện tự
+// áp dụng: không thiếu quỹ thời gian (shortfall) và không session nào dời quá
+// `reschedule.max_shift_days` ngày so với lịch cũ.
+async function tryAutoApplyReschedule(plan, sortedPending, scheduled, shortfall, now) {
+  if (shortfall) return null;
+  const { 'reschedule.max_shift_days': maxShiftDays, 'reschedule.undo_hours': undoHours } =
+    await businessRuleService.getPlanningParams();
+
+  const maxActualShiftDays = sortedPending.reduce((max, { s }, idx) => {
+    const newStartAt = scheduled[idx]?.startAt;
+    if (!newStartAt) return max;
+    const shiftDays = Math.abs(new Date(newStartAt) - new Date(s.startAt)) / DAY_MS_ADP;
+    return Math.max(max, shiftDays);
+  }, 0);
+  if (maxActualShiftDays > maxShiftDays) return null;
+
+  // Snapshot TRƯỚC khi sửa, để undo-reschedule khôi phục đúng nguyên trạng.
+  plan.undoSnapshot = plan.sessions.map((s) => (s.toObject ? s.toObject() : { ...s }));
+
+  // `s` ở đây là CHÍNH object đang nằm trong `plan.sessions` (unfinished()/missedSessions() chỉ
+  // .filter(), không copy) — sửa thẳng `s.startAt` là sửa đúng session trong plan, không cần tra
+  // lại bằng `.id()` (vừa đơn giản hơn, vừa không phụ thuộc Mongoose DocumentArray cụ thể).
+  sortedPending.forEach(({ s }, idx) => {
+    const newStartAt = scheduled[idx]?.startAt;
+    if (!newStartAt) return;
+    s.startAt = newStartAt;
+    s.status = 'planned'; // bỏ lỡ/quá hạn → dời lịch, không còn "missed" nữa
+  });
+
+  plan.autoApplied = true;
+  plan.undoUntil = new Date(now.getTime() + undoHours * 3600000);
+  await plan.save();
+  return { undoUntil: plan.undoUntil };
+}
+
+// AP-ADP-03: re-rank the unfinished sessions of a plan by BR-40 priority (BR-13). BR-N06: cấp
+// `reschedule` (chỉ đổi startAt) tự áp dụng thẳng vào plan hiện tại; không đủ điều kiện thì rớt
+// xuống cấp `repath` (hành vi cũ — tạo plan mới `proposed`, cần sinh viên xác nhận).
 async function replan(ownerId, planId, now = new Date()) {
   const plan = await getActivePlan(ownerId, planId, now);
   const missed = missedSessions(plan, now);
   if (!missed.length) throw ApiError.conflict('No missed sessions to replan');
 
-  // Supersede any previous unconfirmed proposal for the same plan.
-  if (mongoose.isValidObjectId(ownerId) && mongoose.isValidObjectId(plan._id)) {
-    await PlanningItem.updateMany(
-      { owner: ownerId, status: 'proposed', replaces: plan._id },
-      { status: 'superseded' },
-    );
-  }
-
   const pending = unfinished(plan);
-  const doneSessions = plan.sessions
-    .filter((s) => s.status === 'done')
-    .map((s) => copySessionFields(s, { status: 'done' }));
-
   const byId = new Map((await loadActivities(ownerId, now)).map((a) => [a.id, a]));
   const priorityOf = (s) =>
     computePriority(byId.get(String(s.concept)) || buildActivity({ id: String(s.concept) }, now));
@@ -271,6 +298,33 @@ async function replan(ownerId, planId, now = new Date()) {
   const reason =
     `${missed.length} phiên bị bỏ lỡ; ${rescheduled.length} phiên chưa học được xếp lại theo mức ưu tiên, bắt đầu từ ngày mai` +
     (shortfall ? `; thiếu ${missingMinutes} phút so với quỹ thời gian mỗi ngày` : '');
+
+  const autoApplied = await tryAutoApplyReschedule(plan, sortedPending, rescheduled, shortfall, now);
+  if (autoApplied) {
+    try {
+      await notificationService.create(ownerId, {
+        title: 'Đã tự động dời lịch các buổi bị bỏ lỡ',
+        content: `${reason} · Hoàn tác trước ${autoApplied.undoUntil.toLocaleString('vi-VN')} nếu không đồng ý.`,
+        category: 'hoc_tap',
+        link: '/student/planner',
+      });
+    } catch {
+      // shortcut: notifying is secondary to the reschedule succeeding.
+    }
+    return { plan, reason, shortfall: null, tier: 'reschedule', undoUntil: autoApplied.undoUntil };
+  }
+
+  // Cấp repath: không tự áp dụng được (thiếu quỹ hoặc dời quá xa) → tạo đề xuất mới, cần xác nhận.
+  // Supersede any previous unconfirmed proposal for the same plan.
+  if (mongoose.isValidObjectId(ownerId) && mongoose.isValidObjectId(plan._id)) {
+    await PlanningItem.updateMany(
+      { owner: ownerId, status: 'proposed', replaces: plan._id },
+      { status: 'superseded' },
+    );
+  }
+  const doneSessions = plan.sessions
+    .filter((s) => s.status === 'done')
+    .map((s) => copySessionFields(s, { status: 'done' }));
   const proposed = await planningService.create(ownerId, {
     title: `${plan.title} (điều chỉnh)`,
     status: 'proposed',
@@ -291,7 +345,31 @@ async function replan(ownerId, planId, now = new Date()) {
     // shortcut: notifying is secondary to the replan succeeding.
   }
 
-  return { plan: proposed, reason, shortfall };
+  return { plan: proposed, reason, shortfall, tier: 'repath' };
 }
 
-module.exports = { nextBestAction, priorityQueue, startNextBestAction, checkReplan, replan };
+// WP-14 (BR-N06.3): hoàn tác MỘT LẦN một lượt tự-dời-lịch, trong hạn `undoUntil`.
+async function undoReschedule(ownerId, planId) {
+  const plan = await planningService.getOwned(planId, { id: ownerId });
+  if (!plan.autoApplied || !plan.undoUntil) {
+    throw ApiError.conflict('Kế hoạch này không có lượt tự dời lịch để hoàn tác', 'NO_AUTO_RESCHEDULE');
+  }
+  if (new Date() > plan.undoUntil) {
+    throw new ApiError(410, 'Đã quá hạn hoàn tác', 'UNDO_EXPIRED');
+  }
+  plan.sessions = plan.undoSnapshot;
+  plan.undoSnapshot = undefined;
+  plan.autoApplied = false;
+  plan.undoUntil = null;
+  await plan.save();
+  return plan;
+}
+
+module.exports = {
+  nextBestAction,
+  priorityQueue,
+  startNextBestAction,
+  checkReplan,
+  replan,
+  undoReschedule,
+};

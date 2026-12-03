@@ -8,6 +8,9 @@ const stepSchema = new mongoose.Schema(
   {
     dayOffset: { type: Number, required: true, min: 1, max: 60 },
     durationMin: { type: Number, required: true, min: 5, max: 480 },
+    // BIZ doc §1.1/§1.2: lets a published template scale to a tighter/looser quỹ thời gian — CORE
+    // steps are kept first when a student's time budget is shorter than `dayOffset` assumes.
+    priorityTier: { type: String, enum: ['core', 'standard', 'extended'], default: 'standard' },
     // Stage name shown throughout (Admin builder, student roadmap) — separate from `note`, which
     // is only a short optional description, so one field doesn't have to serve both purposes.
     title: { type: String, required: true, trim: true, maxlength: 150 },

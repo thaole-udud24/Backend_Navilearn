@@ -15,6 +15,24 @@ function getClient() {
   return client;
 }
 
+// Chống bấm đôi (doc §3.0.2 điểm 7): a double-click/retry sends the exact same prompt+feature
+// again before the first call finishes — this makes the second one reuse the first call's
+// in-flight promise instead of paying for (and billing) a second Gemini request.
+// WP-02 hotfix: the key MUST include the caller's userId — two different users who happen to send
+// the exact same prompt+feature (identical personalization text, same seed question, etc.) are two
+// independent requests, not one to dedupe; without userId they would previously share one in-flight
+// promise/answer. This is still a process-local, time-window workaround (see shortcut below) — WP-05
+// replaces it with `AiRequest` + a real client-supplied `Idempotency-Key`, at which point this cache
+// is deleted entirely (doc P3: a single anti-duplication mechanism for every AI call, not two).
+// shortcut: process-local only (one server instance, ~15s window) — upgrade to a shared store
+// (Redis/DB with a real idempotency_key from the client) if the API ever runs multi-instance.
+const INFLIGHT_WINDOW_MS = 15_000;
+const inflightAsks = new Map(); // key -> { promise, expiresAt }
+
+function inflightKey(userId, prompt, feature) {
+  return `${userId ?? 'anon'}::${feature}::${prompt}`;
+}
+
 function validatePrompt(prompt, feature, config) {
   if (!FEATURE_KEYS.includes(feature)) throw new Error(`Unknown AI feature: ${feature}`);
   if (config.features[feature] === false) {
@@ -56,14 +74,35 @@ async function generate(prompt, config, maxOutputTokens, requireLive = false, fe
     return { answer };
   } catch (error) {
     recordUsage(config.model, feature, false);
-    throw error;
+    // Phát hiện qua kiểm thử API thật (BUG_STATUS.md ISSUE-1): khi Google Gemini quá tải/lỗi, SDK
+    // ném lỗi với message nguyên văn từ provider (vd. "[GoogleGenerativeAI Error]: ... 503 ...") —
+    // lỗi đó không phải ApiError nên lọt qua errorHandler.js thành 500 kèm message gốc lộ ra ngoài.
+    // Chuẩn hoá thành 503 với thông báo thân thiện; vẫn giữ error.code gốc để askOrLogFailure() ghi
+    // đúng errorCode cho AiRequest/AiAssistItem thay vì mất dấu vết lý do lỗi thật.
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(
+      503,
+      'Dịch vụ AI tạm thời không khả dụng, vui lòng thử lại sau',
+      error.code || 'AI_PROVIDER_UNAVAILABLE',
+    );
   }
 }
 
-async function ask(prompt, feature) {
+async function ask(prompt, feature, userId) {
+  const key = inflightKey(userId, prompt, feature);
+  const now = Date.now();
+  const existing = inflightAsks.get(key);
+  if (existing && existing.expiresAt > now) return existing.promise;
+
   const config = await aiConfigService.getCurrentConfig();
   validatePrompt(prompt, feature, config);
-  return generate(prompt, config, config.limits.maxOutputTokensPerRequest, false, feature);
+  const promise = generate(prompt, config, config.limits.maxOutputTokensPerRequest, false, feature);
+  inflightAsks.set(key, { promise, expiresAt: now + INFLIGHT_WINDOW_MS });
+  promise.catch(() => {}).finally(() => {
+    // Only clear if nobody replaced this entry with a fresh call in the meantime.
+    if (inflightAsks.get(key)?.promise === promise) inflightAsks.delete(key);
+  });
+  return promise;
 }
 
 async function embedTexts(texts, { query = false } = {}) {
@@ -104,7 +143,11 @@ async function testPrompt(question) {
       latencyMs: Date.now() - started,
     };
   } catch (err) {
-    if (err.status) throw err;
+    // `generate()` now wraps provider failures into ApiError('AI_PROVIDER_UNAVAILABLE') itself (see
+    // its catch block) — re-specialize just that one into this admin probe's own, more specific code;
+    // other ApiErrors (AI_NOT_CONFIGURED, AI_FEATURE_DISABLED, AI_PROMPT_TOO_LONG from validatePrompt)
+    // already describe the failure correctly and should pass through unchanged.
+    if (err instanceof ApiError && err.code !== 'AI_PROVIDER_UNAVAILABLE') throw err;
     logger.error({ err }, 'AI configuration test failed');
     throw new ApiError(502, 'Không thể kiểm tra cấu hình AI', 'AI_CONFIG_TEST_FAILED');
   }

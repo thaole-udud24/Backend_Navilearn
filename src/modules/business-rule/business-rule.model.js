@@ -33,7 +33,7 @@ const businessRuleSchema = new mongoose.Schema(
     category: {
       type: String,
       required: true,
-      enum: ['AI', 'RISK', 'REVISION', 'MASTERY', 'GENERAL'],
+      enum: ['AI', 'RISK', 'REVISION', 'MASTERY', 'GENERAL', 'PLANNING'],
       default: 'GENERAL',
     },
     value: {

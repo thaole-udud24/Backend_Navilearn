@@ -102,7 +102,7 @@ async function generateProposal(subjectId, ownerId, { hint } = {}) {
     'CHAPTER: <tên chương>\nTOPIC: <tên chủ đề>\nCONCEPT: <tên khái niệm> | <mô tả ngắn 1 câu>\n' +
     `Tối đa 6 chương, mỗi chương tối đa 4 chủ đề, mỗi chủ đề tối đa 4 khái niệm, tổng không quá ${MAX_PROPOSAL_NODES} dòng.`;
 
-  const { answer } = await ai.ask(prompt, 'knowledge_proposal');
+  const { answer } = await ai.ask(prompt, 'knowledge_proposal', ownerId);
   const { nodes } = parseProposalText(answer);
   if (nodes.length === 0) {
     throw new ApiError(422, 'AI không trả về cấu trúc hợp lệ, hãy thử lại', 'AI_INVALID_RESPONSE');
