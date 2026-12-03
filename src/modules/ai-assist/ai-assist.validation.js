@@ -1,7 +1,13 @@
 const { z } = require('zod');
 
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const optionalConceptId = z.preprocess(
+  (value) => typeof value === 'string' ? value.trim() || undefined : value,
+  objectId.optional(),
+);
+
 const generateQuestionSchema = z.object({
-  concept: z.string().min(1),
+  concept: objectId,
   difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
   assessmentItemId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
 });
@@ -46,11 +52,9 @@ const generateTemplateSchema = z
   })
   .refine((o) => o.topic || o.conceptId, { message: 'Provide a topic or a concept' });
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
-
 const askSchema = z.object({
   question: z.string().min(1).max(2000),
-  concept: z.string().optional(),
+  concept: optionalConceptId,
   subjectId: objectId.optional(),
   assessmentItemId: objectId.optional(),
   questionId: objectId.optional(),
@@ -65,7 +69,8 @@ const explainWrongSchema = z.object({
 });
 
 const essayFeedbackSchema = z.object({
-  conceptId: z.string().optional(),
+  conceptId: optionalConceptId,
+  subjectId: objectId.optional(),
   questionText: z.string().min(1).max(1000),
   answerText: z.string().min(1).max(4000),
   assessmentItemId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
