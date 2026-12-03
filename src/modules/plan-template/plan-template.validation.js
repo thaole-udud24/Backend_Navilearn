@@ -11,7 +11,7 @@ const stepSchema = z.object({
   objectives: z.array(z.string().trim().max(200)).max(6).optional(),
   theoryContent: z.string().trim().max(8000).optional(),
   questions: z.array(objectId).max(20).optional(),
-  priorityTier: z.enum(['core', 'standard', 'extended']),
+  priorityTier: z.enum(['core', 'standard', 'extended']).optional(),
   // When set, objectives/theoryContent/questions above are overwritten server-side with a snapshot
   // of the referenced (published) lesson — see plan-template.service.applyLessonSnapshots.
   lessonId: objectId.optional().nullable(),

@@ -329,7 +329,16 @@ describe('planning goals (PLN-03)', () => {
 
 describe('planning draft goal wizard (B2/B7)', () => {
   const Goal = require('./planning.goal.model');
+  const Concept = require('../knowledge/knowledge.model');
   const service = require('./planning.service');
+
+  beforeEach(() => {
+    Concept.findById.mockReturnValue({
+      select: () => Object.assign(Promise.resolve({ status: 'active', name: 'Môn học' }), {
+        lean: () => Promise.resolve({ status: 'active', name: 'Môn học' }),
+      }),
+    });
+  });
 
   afterEach(() => jest.clearAllMocks());
 
@@ -377,6 +386,12 @@ describe('planning draft goal wizard (B2/B7)', () => {
       save: jest.fn(),
     };
     Goal.findById.mockResolvedValue(draft);
+    const Concept = require('../knowledge/knowledge.model');
+    Concept.findById.mockReturnValue({
+      select: () => Object.assign(Promise.resolve({ status: 'active', name: 'Môn học' }), {
+        lean: () => Promise.resolve({ status: 'active', name: 'Môn học' }),
+      }),
+    });
     const payload = {
       concept: 'c1',
       title: 'Final exam prep',
@@ -424,6 +439,12 @@ describe('planning draft goal wizard (B2/B7)', () => {
   it('Phase C: activateDraftGoal with a 4-step draft round-trips end to end (startDate + new fields)', async () => {
     const draft = { owner: 'u1', status: 'draft', wizardStep: 4, save: jest.fn() };
     Goal.findById.mockResolvedValue(draft);
+    const Concept = require('../knowledge/knowledge.model');
+    Concept.findById.mockReturnValue({
+      select: () => Object.assign(Promise.resolve({ status: 'active', name: 'Môn học' }), {
+        lean: () => Promise.resolve({ status: 'active', name: 'Môn học' }),
+      }),
+    });
     const result = await service.activateDraftGoal('u1', 'g1', {
       concept: 'c1',
       title: 'Final exam prep',
