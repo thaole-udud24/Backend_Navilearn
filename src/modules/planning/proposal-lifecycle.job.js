@@ -11,7 +11,6 @@ const SCAN_INTERVAL_MS = 5 * 60 * 1000; // 5 phút — đủ sát với mốc nh
 // làm khóa chống trùng thông báo, cùng cơ chế unique index risk.job.js đã dùng).
 async function runProposalLifecycle() {
   const params = await businessRuleService.getPlanningParams();
-  const expireDays = params['proposal.expire_days'];
   const reminderMin = params['schedule.proposal_reminder_min'];
   const now = Date.now();
 
