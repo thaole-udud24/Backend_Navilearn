@@ -17,7 +17,7 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const OWNER_LOGIN = 'thaole-udud24';
+            const OWNER_LOGIN = context.repo.owner.toLowerCase();
             const OWNER_EMAIL = 'lethithao.ptit@gmail.com';
             const RESTRICTED_LOGINS = ['toandien2007'];
             const RESTRICTED_EMAILS = ['toandien.ptit@gmail.com'];
@@ -77,18 +77,23 @@ jobs:
               const prAuthor = (pr.user?.login || '').toLowerCase();
               const sender = (context.payload.sender?.login || '').toLowerCase();
 
-              // Vao main: BAT BUOC tu development va chi chu repo duoc mo/cap nhat
+              // Vao main: BAT BUOC tu development va chi chu repo duoc mo PR
               if (base === 'main') {
+                const action = context.payload.action || '';
                 if (RESTRICTED_LOGINS.includes(prAuthor) || RESTRICTED_LOGINS.includes(sender)) {
-                  core.setFailed(`Tai khoan ${pr.user?.login} khong duoc phep mo hoac cap nhat PR vao 'main'.`);
+                  core.setFailed(`Tai khoan ${pr.user?.login || context.payload.sender?.login} khong duoc phep mo hoac cap nhat PR vao 'main'.`);
                   return;
                 }
                 if (head !== 'development') {
                   core.setFailed(`PR vao 'main' BAT BUOC phai tu nhanh 'development' (hien tai: '${head}'). Khong duoc merge tat!`);
                   return;
                 }
-                if (prAuthor !== OWNER_LOGIN || sender !== OWNER_LOGIN) {
-                  core.setFailed(`Chi chu repo (${OWNER_LOGIN}) moi duoc phep mo/cap nhat PR vao 'main'.`);
+                if (prAuthor !== OWNER_LOGIN) {
+                  core.setFailed(`Chi chu repo (${context.repo.owner}) moi duoc phep mo PR vao 'main' (hien tai prAuthor=${pr.user?.login}).`);
+                  return;
+                }
+                if (action !== 'synchronize' && sender !== OWNER_LOGIN) {
+                  core.setFailed(`Chi chu repo (${context.repo.owner}) moi duoc phep thao tac PR vao 'main' (sender=${context.payload.sender?.login}).`);
                   return;
                 }
               }
