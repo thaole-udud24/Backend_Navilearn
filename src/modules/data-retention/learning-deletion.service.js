@@ -14,6 +14,7 @@ const Plan = require('../planning/planning.model');
 const Goal = require('../planning/planning.goal.model');
 const AiAssist = require('../ai-assist/ai-assist.model');
 const User = require('../account/account.auth.model');
+const { stageAccountDeletion } = require('../account/account.admin.guard');
 const OWNER_PATHS = ['owner', 'user', 'student'];
 
 const collection = (db, model) => db.collection(model.collection.name);
@@ -72,7 +73,7 @@ function ownedModels() {
 async function purgeSubject(db, root, { target, owner }) {
   const subjects = collection(db, StudentSubject);
   const subject = await subjects.findOne({ _id: target, owner });
-  if (!subject) return;
+  if (!subject) return purgeDocuments(db, root, { owner, studentSubject: target });
   // Legacy duplicate enrollments share catalog-level learning data. Keep it for the surviving entry.
   const sibling = subject.concept && await subjects.findOne({
     _id: { $ne: target }, owner, concept: subject.concept, deletedAt: null,
@@ -102,9 +103,14 @@ async function purgeSubject(db, root, { target, owner }) {
   await subjects.deleteOne({ _id: target, owner });
 }
 
-async function purgeAccount(db, root, { owner }) {
+async function purgeAccount(db, root, { owner }, { requireUser = false } = {}) {
   const users = collection(db, User);
-  const user = await users.findOne({ _id: owner }, { projection: { avatarUrl: 1, role: 1 } });
+  const user = await users.findOne({ _id: owner }, {
+    projection: { avatarUrl: 1, role: 1 },
+    ...(requireUser ? { readPreference: 'primary' } : {}),
+  });
+  // Another live purge may already have removed the row. Never infer its prior role in that case.
+  if (!user && requireUser) return;
   await unlinkUpload(root, 'avatars', user?.avatarUrl);
   const models = ownedModels();
   if (user?.role === 'admin') {
@@ -125,15 +131,34 @@ async function applyDeletion(db, root, receipt) {
 }
 
 async function execute(receipt) {
-  await applyDeletion(mongoose.connection.db, env.STORAGE_UPLOAD_DIR, receipt);
+  const db = mongoose.connection.db;
+  if (receipt.kind === 'account') {
+    // A receipt created before pending deletion was introduced still needs the live admin guard.
+    await stageAccountDeletion(await User.findById(receipt.owner).read('primary'));
+    await purgeAccount(db, env.STORAGE_UPLOAD_DIR, receipt, { requireUser: true });
+  } else {
+    await applyDeletion(db, env.STORAGE_UPLOAD_DIR, receipt);
+  }
   await Deletion.updateOne({ _id: receipt._id }, { $set: { finishedAt: new Date() } });
   logger.info({ kind: receipt.kind, target: receipt.target }, 'Permanent learning data deletion finished');
 }
 
 async function deletePermanently(kind, target, owner) {
   const key = { kind, target, owner };
-  const receipt = await Deletion.findOneAndUpdate(key, { $setOnInsert: key }, { upsert: true, new: true });
+  let receipt;
+  try {
+    receipt = await Deletion.findOneAndUpdate(key, { $setOnInsert: key }, { upsert: true, new: true });
+  } catch (error) {
+    if (kind !== 'account' || error?.code !== 11000) throw error;
+    // Recovery and the original request may both try to create the same account receipt.
+    receipt = await Deletion.findOne(key).read('primary');
+    if (!receipt) throw error;
+  }
   if (!receipt.finishedAt) await execute(receipt);
+}
+
+function hasSubjectDeletion(owner, target) {
+  return Deletion.exists({ kind: 'subject', owner, target });
 }
 
 async function replayDeletions(db, root) {
@@ -153,6 +178,11 @@ function startDeletionRecovery() {
         try { await execute(receipt); }
         catch (error) { logger.error({ error, receiptId: receipt._id }, 'Permanent deletion will be retried'); }
       }
+      // A process can stop between marking an account unavailable and creating its removal receipt.
+      for await (const user of User.find({ pendingDeletionAt: { $type: 'date' } }).read('primary').select('_id').lean().cursor()) {
+        try { await deletePermanently('account', user._id, user._id); }
+        catch (error) { logger.error({ error, userId: user._id }, 'Pending account deletion will be retried'); }
+      }
     } catch (error) {
       logger.error({ error }, 'Permanent deletion recovery failed');
     } finally {
@@ -164,4 +194,4 @@ function startDeletionRecovery() {
   return () => clearInterval(timer);
 }
 
-module.exports = { deletePermanently, replayDeletions, startDeletionRecovery };
+module.exports = { deletePermanently, hasSubjectDeletion, replayDeletions, startDeletionRecovery };

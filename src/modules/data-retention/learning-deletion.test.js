@@ -72,3 +72,20 @@ it('preserves shared catalog progress when an old duplicate course still exists'
   expect(subjects.deleteOne).toHaveBeenCalledWith({ _id: 'subject1', owner: 'owner1' });
   expect(goals.deleteMany).not.toHaveBeenCalled();
 });
+
+it('reapplies subject deletion to documents even when the subject is already gone', async () => {
+  const receipt = { _id: 'receipt1', kind: 'subject', target: 'subject1', owner: 'owner1' };
+  Deletion.find.mockReturnValue({ sort: () => ({ lean: () => ({ cursor: () => [receipt] }) }) });
+  const docs = { find: jest.fn(() => []) };
+  const db = {
+    collection: (name) => ({
+      [StudentSubject.collection.name]: { findOne: jest.fn().mockResolvedValue(null) },
+      [StudentDocument.collection.name]: docs,
+      [Deletion.collection.name]: { updateOne: jest.fn() },
+    })[name],
+  };
+
+  await replayDeletions(db, 'restored-uploads');
+
+  expect(docs.find).toHaveBeenCalledWith({ owner: 'owner1', studentSubject: 'subject1' }, expect.any(Object));
+});
