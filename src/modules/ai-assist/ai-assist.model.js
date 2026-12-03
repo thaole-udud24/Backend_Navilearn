@@ -35,9 +35,15 @@ const aiAssistLogSchema = new mongoose.Schema(
       required: true,
     },
     prompt: { type: String, required: true, maxlength: 4000 },
-    response: { type: String, required: true, maxlength: 4000 },
+    // Required when the call succeeded; a failure log (errorCode set) has none.
+    response: { type: String, maxlength: 4000, default: '' },
     sources: { type: [sourceSchema], default: [] },
     valid: { type: Boolean, default: true }, // UC-AP-AIA-04: format/answer check, for generated questions
+    // Doc §3.0.2 point 11 "Lỗi thật": until now, a failed ai.ask() call (timeout, bad key, disabled
+    // feature) threw before any AiAssistItem was ever created — so a failure was invisible to both
+    // the student (fine, they got an error) and anyone auditing AI reliability later. Only the
+    // content-generating flows (question/concept/template/plan) log failures this way.
+    errorCode: { type: String, trim: true, maxlength: 100, default: null },
     approvedQuestion: { type: mongoose.Schema.Types.ObjectId, ref: 'QuestionItem', default: null },
     rating: { type: Number, min: 1, max: 5, default: null },
     ratingComment: { type: String, trim: true, maxlength: 1000, default: '' },

@@ -10,6 +10,7 @@ const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { extractDocumentText } = require('./student-document.extract');
 const StudentSubjectItem = require('../student-subject/student-subject.model');
 const PersonalConcept = require('../knowledge/knowledge.personal.model');
+const { classifyDocumentRole } = require('../../shared/classifyDocumentRole');
 const { deletePermanently, hasSubjectDeletion } = require('../data-retention/learning-deletion.service');
 
 const CHUNK_LENGTH = 1200;
@@ -123,7 +124,8 @@ async function create(ownerId, data, file) {
   const document = {
     owner: ownerId,
     title: data.title,
-    documentRole: data.documentRole || 'SUPPLEMENT',
+    // WP-10 (BR-N08.1): đoán vai trò từ tiêu đề khi sinh viên không chọn, thay vì luôn SUPPLEMENT.
+    documentRole: data.documentRole || classifyDocumentRole(data.title),
     description: data.description ?? '',
     tags: data.tags ? [...new Set(data.tags)] : [],
     concept: course ? course.concept : data.concept || null,

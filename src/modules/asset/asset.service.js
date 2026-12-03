@@ -3,6 +3,7 @@ const ApiError = require('../../utils/ApiError');
 const { parsePagination, buildMeta } = require('../../utils/pagination');
 const importBulk = require('../../utils/importBulk');
 const AssetItem = require('./asset.model');
+const { classifyDocumentRole } = require('../../shared/classifyDocumentRole');
 const { createSchema } = require('./asset.validation');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 
@@ -51,7 +52,8 @@ async function create(requesterId, data, file) {
   return AssetItem.create({
     title: data.title,
     concept: data.concept || null,
-    documentRole: data.documentRole ?? 'SUPPLEMENT',
+    // WP-10 (BR-N08.1): đoán vai trò từ tiêu đề khi Admin không chọn, thay vì luôn SUPPLEMENT.
+    documentRole: data.documentRole ?? classifyDocumentRole(data.title),
     description: data.description ?? '',
     tags: data.tags ? [...new Set(data.tags)] : [],
     important: data.important ?? false,

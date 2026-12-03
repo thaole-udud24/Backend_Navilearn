@@ -1,15 +1,31 @@
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, noContent } = require('../../utils/response');
 const service = require('./ai-assist.service');
+const aiRequestService = require('../ai-request/ai-request.service');
+
+// WP-05 / BR-N02.1: mọi endpoint sinh nội dung AI do người dùng kích hoạt bắt buộc Idempotency-Key.
+function idempotencyKeyOf(req) {
+  return req.get('Idempotency-Key');
+}
 
 const generateQuestionCtrl = asyncHandler(async (req, res) => {
-  const draft = await service.generateQuestion(req.user.id, req.body);
-  return ok(res, draft, 'Draft question generated');
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    idempotencyKeyOf(req),
+    'generate_question',
+    () => service.generateQuestion(req.user.id, req.body),
+  );
+  return ok(res, payload, reused ? 'Draft question already generated' : 'Draft question generated');
 });
 
 const practiceQuestionCtrl = asyncHandler(async (req, res) => {
-  const draft = await service.practiceQuestion(req.user.id, req.body);
-  return ok(res, draft, 'Practice question generated');
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    idempotencyKeyOf(req),
+    'practice_question',
+    () => service.practiceQuestion(req.user.id, req.body),
+  );
+  return ok(res, payload, reused ? 'Practice question already generated' : 'Practice question generated');
 });
 
 const askCtrl = asyncHandler(async (req, res) => {
@@ -28,18 +44,33 @@ const essayFeedbackCtrl = asyncHandler(async (req, res) => {
 });
 
 const generatePlanCtrl = asyncHandler(async (req, res) => {
-  const result = await service.generateStudyPlan(req.user.id, req.body.goalId);
-  return created(res, result, 'Study plan proposed');
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    idempotencyKeyOf(req),
+    'generate_plan',
+    () => service.generateStudyPlan(req.user.id, req.body.goalId),
+  );
+  return created(res, payload, reused ? 'Study plan already proposed' : 'Study plan proposed');
 });
 
 const generateConceptCtrl = asyncHandler(async (req, res) => {
-  const draft = await service.generateConceptDraft(req.user.id, req.body);
-  return ok(res, draft, 'Concept draft generated');
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    idempotencyKeyOf(req),
+    'generate_concept',
+    () => service.generateConceptDraft(req.user.id, req.body),
+  );
+  return ok(res, payload, reused ? 'Concept draft already generated' : 'Concept draft generated');
 });
 
 const generateTemplateCtrl = asyncHandler(async (req, res) => {
-  const draft = await service.generateTemplateDraft(req.user.id, req.body);
-  return ok(res, draft, 'Plan template draft generated');
+  const { payload, reused } = await aiRequestService.run(
+    req.user.id,
+    idempotencyKeyOf(req),
+    'generate_template',
+    () => service.generateTemplateDraft(req.user.id, req.body),
+  );
+  return ok(res, payload, reused ? 'Plan template draft already generated' : 'Plan template draft generated');
 });
 
 const adminOverviewCtrl = asyncHandler(async (req, res) => {
