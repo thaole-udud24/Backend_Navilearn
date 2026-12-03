@@ -69,8 +69,12 @@ async function storeProposal(item, summary, nodes) {
   const course = await findCourse(item);
   if (!course || !nodes.length) return undefined;
   const source = { sourceDocument: item._id, sourceFile: item.fileUrl };
-  const proposal = await Proposal.findOneAndUpdate(source, {
-    $setOnInsert: { owner: item.owner, studentSubject: course._id, summary, nodes, createdBy: String(item.owner) },
+  // Keep the old course's decision history but release the active source slot for the new course.
+  await Proposal.updateOne({ ...source, owner: item.owner, studentSubject: { $ne: course._id } }, {
+    $unset: { sourceFile: 1 },
+  });
+  const proposal = await Proposal.findOneAndUpdate({ ...source, owner: item.owner, studentSubject: course._id }, {
+    $setOnInsert: { summary, nodes, createdBy: String(item.owner) },
   }, { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true });
   return proposal._id;
 }
@@ -180,7 +184,7 @@ function cosine(query, vector) {
   return norm && qNorm ? dot / Math.sqrt(norm * qNorm) : 0;
 }
 
-async function retrieveContext(owner, question) {
+async function retrieveContext(owner, question, conceptIds = null) {
   if (!env.GEMINI_API_KEY || !mongoose.isValidObjectId(owner)) return [];
   const config = await getCurrentConfig();
   if (config.features.qa === false || config.features.doc_analysis === false) return [];
@@ -188,6 +192,7 @@ async function retrieveContext(owner, question) {
     status: 'active',
     'documentAi.embeddingModel': env.GEMINI_EMBEDDING_MODEL,
     $expr: sourceIsCurrent,
+    ...(conceptIds ? { concept: { $in: conceptIds } } : {}),
   };
   const candidates = [
     [StudentDocument, { ...filter, owner, processingStatus: 'READY' }, 'personal'],

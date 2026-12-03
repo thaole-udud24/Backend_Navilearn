@@ -1,10 +1,13 @@
 const bcrypt = require('bcryptjs');
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
+const { ROLES } = require('../../shared/roles');
 const User = require('./account.auth.model');
 const LoginLog = require('./account.loginlog.model');
 const { toPublicUser } = require('./account.public');
 const { assertPassword } = require('./account.password.policy');
+const { generateOpaqueToken } = require('./account.crypto');
+const { verifyGoogleCredential } = require('./account.google');
 const sessions = require('./account.session.service');
 const tokens = require('./account.token.service');
 
@@ -24,11 +27,20 @@ const logAttempt = (user, email, success, reason, ctx) =>
 const lockMinutesLeft = (user) => Math.max(1, Math.ceil((user.lockUntil.getTime() - Date.now()) / 60000));
 
 /** Creates the session + tokens for a user that has just proven who they are. */
-async function issueLogin(user, ctx) {
-  user.failedAttempts = 0;
-  user.lockUntil = null;
-  user.lastLoginAt = new Date();
-  await user.save();
+async function issueLogin(user, ctx, googleIdentity) {
+  const loginState = { failedAttempts: 0, lockUntil: null, lastLoginAt: new Date() };
+  if (googleIdentity) {
+    user = await User.findOneAndUpdate({
+      _id: user.id,
+      googleSubject: googleIdentity.subject,
+      email: googleIdentity.email,
+      ...availableAccount(),
+    }, { $set: loginState }, { new: true });
+    if (!user) throw googleAccountChanged();
+  } else {
+    Object.assign(user, loginState);
+    await user.save();
+  }
   const { accessToken, refreshToken } = await sessions.createSession(user, ctx);
   await logAttempt(user, user.email, true, 'ok', ctx);
   return { user: toPublicUser(user), accessToken, refreshToken };
@@ -39,16 +51,24 @@ async function register({ email, password, fullName }) {
   assertPassword(password, { email, fullName });
 
   let user = await User.findOne({ email });
-  if (user && user.emailVerified) throw ApiError.conflict('Email already registered', 'EMAIL_EXISTS');
+  if (user && (user.emailVerified || user.googleSubject)) throw emailExists();
 
   const passwordHash = await bcrypt.hash(password, 10);
-  if (user) {
-    // Registered earlier but never verified: let the owner start over with the newly typed data.
-    user.passwordHash = passwordHash;
-    user.fullName = fullName;
-    await user.save();
-  } else {
-    user = await User.create({ email, passwordHash, fullName });
+  try {
+    if (user) {
+      // Let unverified registrations start over without overwriting an account verified in the meantime.
+      user = await User.findOneAndUpdate(
+        { _id: user.id, email, emailVerified: { $ne: true }, googleSubject: null },
+        { $set: { passwordHash, fullName } },
+        { new: true, runValidators: true },
+      );
+      if (!user) throw emailExists();
+    } else {
+      user = await User.create({ email, passwordHash, fullName });
+    }
+  } catch (error) {
+    if (error?.code === 11000) throw emailExists();
+    throw error;
   }
 
   try {
@@ -65,8 +85,132 @@ async function register({ email, password, fullName }) {
 async function verifyEmail({ email, otp }, ctx) {
   const user = await User.findOne({ email });
   await tokens.consumeOtp(user, TOKEN_TYPES.VERIFY_EMAIL, otp);
-  user.emailVerified = true;
-  return issueLogin(user, ctx);
+  const verified = await User.findOneAndUpdate(
+    { _id: user.id, email, isActive: true, emailVerified: { $ne: true }, ...tokens.revisionFilter(user.emailRevision) },
+    { $set: { emailVerified: true } },
+    { new: true },
+  );
+  if (!verified) {
+    throw new ApiError(403, 'Không thể xác minh email cho tài khoản này.', 'EMAIL_VERIFICATION_UNAVAILABLE');
+  }
+  return issueLogin(verified, ctx);
+}
+
+const emailExists = () => ApiError.conflict('Email already registered', 'EMAIL_EXISTS');
+
+const googleLinkRequired = () => ApiError.conflict(
+  'Email này đã có tài khoản NaviLearn. Hãy đăng nhập bằng email, sau đó liên kết Google.',
+  'GOOGLE_ACCOUNT_LINK_REQUIRED',
+);
+
+const googleAlreadyLinked = () => ApiError.conflict(
+  'Tài khoản Google hoặc tài khoản NaviLearn đã được liên kết với một tài khoản khác.',
+  'GOOGLE_ACCOUNT_ALREADY_LINKED',
+);
+
+const googleAccountChanged = () => ApiError.conflict(
+  'Thông tin tài khoản đã thay đổi. Vui lòng thử lại.',
+  'GOOGLE_ACCOUNT_CHANGED',
+);
+
+function assertGoogleEmailMatches(user, identity) {
+  if (user.email !== identity.email) {
+    throw ApiError.badRequest('Email Google phải trùng với email NaviLearn.', 'GOOGLE_EMAIL_MISMATCH');
+  }
+}
+
+function assertAuthoritativeEmail(identity) {
+  if (!identity.authoritative) {
+    throw ApiError.badRequest(
+      'Hãy sử dụng địa chỉ Gmail hoặc Google Workspace cho tính năng này.',
+      'GOOGLE_EMAIL_UNTRUSTED',
+    );
+  }
+}
+
+const availableAccount = () => ({
+  isActive: true,
+  emailVerified: true,
+  $or: [{ lockUntil: null }, { lockUntil: { $lte: new Date() } }],
+});
+
+async function assertGoogleAccountAvailable(user, ctx) {
+  if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+    if (ctx) await logAttempt(user, user.email, false, 'temp_locked', ctx);
+    throw new ApiError(
+      423,
+      `Tài khoản tạm khóa, thử lại sau ${lockMinutesLeft(user)} phút`,
+      'ACCOUNT_TEMP_LOCKED',
+    );
+  }
+  if (!user.isActive) {
+    if (ctx) await logAttempt(user, user.email, false, 'account_locked', ctx);
+    throw ApiError.forbidden('Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên');
+  }
+  if (!user.emailVerified) {
+    if (ctx) await logAttempt(user, user.email, false, 'email_not_verified', ctx);
+    throw new ApiError(403, 'Email chưa được xác minh', 'EMAIL_NOT_VERIFIED');
+  }
+}
+
+async function loginWithGoogle(data, ctx) {
+  const identity = await verifyGoogleCredential(data);
+  await User.init();
+  let user = await User.findOne({ googleSubject: identity.subject });
+
+  if (!user) {
+    user = await User.findOne({ email: identity.email });
+    if (user && user.googleSubject !== identity.subject) throw googleLinkRequired();
+  }
+  if (!user) {
+    assertAuthoritativeEmail(identity);
+
+    try {
+      user = await User.create({
+        email: identity.email,
+        fullName: identity.fullName || identity.email.split('@')[0].slice(0, 100),
+        role: ROLES.STUDENT,
+        emailVerified: true,
+        passwordHash: await bcrypt.hash(generateOpaqueToken(), 10),
+        googleSubject: identity.subject,
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      // A concurrent Google sign-in can win the insert. Only reuse the account if it has the same subject.
+      user = await User.findOne({ googleSubject: identity.subject });
+      if (!user) throw googleLinkRequired();
+    }
+  }
+
+  assertGoogleEmailMatches(user, identity);
+  await assertGoogleAccountAvailable(user, ctx);
+  return issueLogin(user, ctx, identity);
+}
+
+async function linkGoogle(userId, sessionId, data) {
+  const identity = await verifyGoogleCredential(data);
+  assertAuthoritativeEmail(identity);
+  await User.init();
+  const user = await User.findById(userId);
+  if (!user) throw ApiError.unauthorized('Session not found');
+  await assertGoogleAccountAvailable(user);
+  assertGoogleEmailMatches(user, identity);
+  if (user.googleSubject && user.googleSubject !== identity.subject) throw googleAlreadyLinked();
+
+  await sessions.assertActiveSession(userId, sessionId);
+  try {
+    const linked = await User.findOneAndUpdate({
+      _id: userId,
+      email: identity.email,
+      ...availableAccount(),
+      googleSubject: { $in: [null, identity.subject] },
+    }, { $set: { googleSubject: identity.subject } }, { new: true, runValidators: true });
+    if (!linked) throw googleAccountChanged();
+    return toPublicUser(linked);
+  } catch (error) {
+    if (error?.code === 11000) throw googleAlreadyLinked();
+    throw error;
+  }
 }
 
 /** Re-sends an OTP. Always answers the same way so it cannot be used to discover which emails exist. */
@@ -168,21 +312,19 @@ async function verifyResetOtp({ email, otp }) {
 
 /** Sets a new password with a reset token (from OTP verification or from an admin-sent link). BR-49 applies. */
 async function resetPassword({ resetToken, password }) {
-  const userId = await tokens.consumeResetTicket(resetToken);
-  const user = await User.findById(userId);
-  if (!user)
-    throw ApiError.badRequest(
-      'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
-      'RESET_TOKEN_INVALID',
-    );
+  const ticket = await tokens.loadResetTicket(resetToken);
+  const user = await User.findById(ticket.user);
+  if (!user || (ticket.emailRevision ?? 0) !== (user.emailRevision ?? 0)) throw tokens.invalidResetTicket();
   assertPassword(password, { email: user.email, fullName: user.fullName });
+  const passwordHash = await bcrypt.hash(password, 10);
+  await tokens.consumeResetTicket(ticket);
 
-  user.passwordHash = await bcrypt.hash(password, 10);
-  user.failedAttempts = 0;
-  user.lockUntil = null;
-  // Resetting through an emailed code/link proves the mailbox belongs to the owner.
-  user.emailVerified = true;
-  await user.save();
+  // An email change during validation must not let a ticket for the old address verify the new one.
+  const updated = await User.updateOne(
+    { _id: user.id, email: user.email, ...tokens.revisionFilter(user.emailRevision) },
+    { $set: { passwordHash, failedAttempts: 0, lockUntil: null, emailVerified: true } },
+  );
+  if (updated.matchedCount !== 1) throw tokens.invalidResetTicket();
   await sessions.revokeAllSessions(user.id);
   return { reset: true };
 }
@@ -198,6 +340,8 @@ module.exports = {
   verifyEmail,
   resendOtp,
   login,
+  loginWithGoogle,
+  linkGoogle,
   refresh,
   logout,
   forgotPassword,

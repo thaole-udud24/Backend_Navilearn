@@ -8,7 +8,13 @@ const { ROLE_CATALOG, PERMISSION_MATRIX, effectivePermissions } = require('./acc
 
 async function listRoles() {
   const counts = await User.aggregate([
-    { $group: { _id: '$role', total: { $sum: 1 }, active: { $sum: { $cond: ['$isActive', 1, 0] } } } },
+    {
+      $group: {
+        _id: '$role',
+        total: { $sum: 1 },
+        active: { $sum: { $cond: [{ $and: ['$isActive', '$emailVerified'] }, 1, 0] } },
+      },
+    },
   ]);
   const countByRole = Object.fromEntries(counts.map((item) => [item._id, item]));
   return ROLE_CATALOG.map((role) => ({
@@ -39,7 +45,7 @@ async function effective(userId) {
       isActive: user.isActive,
       emailVerified: user.emailVerified,
     },
-    permissions: user.isActive ? effectivePermissions(user.role) : [],
+    permissions: user.isActive && user.emailVerified ? effectivePermissions(user.role) : [],
   };
 }
 

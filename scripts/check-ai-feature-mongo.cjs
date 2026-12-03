@@ -3,7 +3,6 @@ require('dotenv').config();
 const dns = require('dns');
 const { randomBytes } = require('crypto');
 const assert = require('assert/strict');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const request = require('supertest');
 
@@ -11,6 +10,7 @@ const app = require('../src/app');
 const configService = require('../src/modules/ai-config/ai-config.service');
 const ai = require('../src/integrations/ai');
 const { AuditLog } = require('../src/shared/audit-log');
+const { seedSmokeAccount } = require('./smoke-account.cjs');
 
 const dbName = `aic_t_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 if (!process.env.MONGODB_URI || !process.env.JWT_ACCESS_SECRET) {
@@ -23,9 +23,9 @@ async function main() {
   try {
     await mongoose.connect(process.env.MONGODB_URI, { dbName, serverSelectionTimeoutMS: 10000 });
     connected = true;
-    const owner = new mongoose.Types.ObjectId();
-    const token = (role) =>
-      jwt.sign({ sub: String(owner), role, sid: 'aic-smoke' }, process.env.JWT_ACCESS_SECRET);
+    const [{ accessToken: adminToken }, { accessToken: studentToken }] = await Promise.all([
+      seedSmokeAccount('admin'), seedSmokeAccount('student'),
+    ]);
     const url = '/api/v1/ai-config-items/current/features/qa';
 
     const initial = await configService.getCurrentConfig();
@@ -35,7 +35,7 @@ async function main() {
       (
         await request(app)
           .patch(url)
-          .set('Authorization', `Bearer ${token('student')}`)
+          .set('Authorization', `Bearer ${studentToken}`)
           .send({ enabled: false })
       ).status,
       403,
@@ -44,7 +44,7 @@ async function main() {
       (
         await request(app)
           .patch(url)
-          .set('Authorization', `Bearer ${token('admin')}`)
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({ enabled: 'false' })
       ).status,
       400,
@@ -52,7 +52,7 @@ async function main() {
 
     const disabled = await request(app)
       .patch(url)
-      .set('Authorization', `Bearer ${token('admin')}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ enabled: false });
     assert.equal(disabled.status, 200);
     assert.equal(disabled.body.data.features.qa, false);
@@ -64,13 +64,13 @@ async function main() {
 
     const current = await request(app)
       .get('/api/v1/ai-config-items/current')
-      .set('Authorization', `Bearer ${token('admin')}`);
+      .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(current.status, 200);
     assert.equal(current.body.data.features.qa, false);
 
     const enabled = await request(app)
       .patch(url)
-      .set('Authorization', `Bearer ${token('admin')}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ enabled: true });
     assert.equal(enabled.status, 200);
     assert.equal(enabled.body.data.features.qa, true);

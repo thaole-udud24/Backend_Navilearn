@@ -2,6 +2,7 @@ process.env.MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/
 process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test_access_secret';
 process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test_refresh_secret';
 
+jest.mock('../../shared/access-session');
 jest.mock('../../integrations/ai/usage.model', () => ({ aggregate: jest.fn() }));
 jest.mock('../assessment/assessment.model', () => ({ aggregate: jest.fn() }));
 

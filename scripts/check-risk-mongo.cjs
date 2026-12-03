@@ -3,7 +3,6 @@ require('dotenv').config();
 const dns = require('dns');
 const { randomBytes } = require('crypto');
 const assert = require('assert/strict');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const request = require('supertest');
 
@@ -12,6 +11,7 @@ const PlanningItem = require('../src/modules/planning/planning.model');
 const NotificationItem = require('../src/modules/notification/notification.model');
 const riskService = require('../src/modules/risk/risk.service');
 const { scanFallingBehind, startFallingBehindJob } = require('../src/modules/risk/risk.job');
+const { seedSmokeAccount } = require('./smoke-account.cjs');
 
 const dbName = `rsk_t_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 if (!process.env.MONGODB_URI || !process.env.JWT_ACCESS_SECRET) {
@@ -26,7 +26,9 @@ async function main() {
     connected = true;
     await NotificationItem.init(); // Ensure the deduplication index exists before parallel scans.
 
-    const owner = new mongoose.Types.ObjectId();
+    const [{ accessToken: adminToken }, { userId: owner, accessToken: studentToken }] = await Promise.all([
+      seedSmokeAccount('admin'), seedSmokeAccount('student'),
+    ]);
     const concept = new mongoose.Types.ObjectId();
     const yesterday = new Date(Date.now() - 86400000);
     const latePlan = await PlanningItem.create({
@@ -40,21 +42,19 @@ async function main() {
       ],
     });
 
-    const token = (role) =>
-      jwt.sign({ sub: String(owner), role, sid: 'risk-smoke' }, process.env.JWT_ACCESS_SECRET);
     assert.equal((await request(app).get('/api/v1/risk-items/warnings')).status, 401);
     assert.equal(
       (
         await request(app)
           .get('/api/v1/risk-items/warnings')
-          .set('Authorization', `Bearer ${token('admin')}`)
+          .set('Authorization', `Bearer ${adminToken}`)
       ).status,
       403,
     );
 
     const response = await request(app)
       .get('/api/v1/risk-items/warnings')
-      .set('Authorization', `Bearer ${token('student')}`);
+      .set('Authorization', `Bearer ${studentToken}`);
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);
     const key = `schedule:${latePlan._id}:__plan__`;

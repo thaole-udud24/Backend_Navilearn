@@ -5,10 +5,12 @@ const { parsePagination, buildMeta } = require('../../utils/pagination');
 const { STUDENT_DOCUMENT_MAX_PER_OWNER } = require('../../config/limits');
 const StudentDocumentItem = require('./student-document.model');
 const Concept = require('../knowledge/knowledge.model');
+const { getDescendantIds } = require('../knowledge/knowledge.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { extractDocumentText } = require('./student-document.extract');
 const StudentSubjectItem = require('../student-subject/student-subject.model');
 const PersonalConcept = require('../knowledge/knowledge.personal.model');
+const { deletePermanently, hasSubjectDeletion } = require('../data-retention/learning-deletion.service');
 
 const CHUNK_LENGTH = 1200;
 
@@ -49,7 +51,7 @@ async function list(ownerId, query, requester) {
   if (query.studentSubject) {
     const course = await findCourse(ownerId, query.studentSubject);
     filter.$or = [{ studentSubject: course._id }];
-    if (course.concept) filter.$or.push({ studentSubject: null, concept: course.concept });
+    if (course.concept) filter.$or.push({ studentSubject: null, concept: { $in: await getDescendantIds(course.concept) } });
   }
   const [items, total] = await Promise.all([
     StudentDocumentItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
@@ -86,7 +88,7 @@ function limitError() {
 async function withQuotaSlot(owner, course, excludeId, save) {
   const max = STUDENT_DOCUMENT_MAX_PER_OWNER;
   const legacyCount = course.concept ? await StudentDocumentItem.countDocuments({
-    owner, studentSubject: null, concept: course.concept, status: 'active',
+    owner, studentSubject: null, concept: { $in: await getDescendantIds(course.concept) }, status: 'active',
     ...(excludeId ? { _id: { $ne: excludeId } } : {}),
   }) : 0;
   const activeSlots = await StudentDocumentItem.distinct('quotaSlot', { studentSubject: course._id, status: 'active' });
@@ -100,6 +102,17 @@ async function withQuotaSlot(owner, course, excludeId, save) {
     }
   }
   throw limitError();
+}
+
+const courseDeleting = () => ApiError.conflict('Môn học đang được xóa vĩnh viễn', 'SUBJECT_DELETING');
+
+async function confirmCreatedDocumentCourse(item) {
+  // The deletion receipt is written before scanning documents. A write that overlapped
+  // that scan must register its own cleanup so the deletion recovery job can retry it.
+  if (item.studentSubject && await hasSubjectDeletion(item.owner, item.studentSubject)) {
+    await deletePermanently('document', item._id, item.owner);
+    throw courseDeleting();
+  }
 }
 
 // `file` is the multer-saved file descriptor, already on disk by the time this runs
@@ -122,8 +135,11 @@ async function create(ownerId, data, file) {
     sizeBytes: file.size,
     createdBy: ownerId,
   };
-  if (course) return withQuotaSlot(ownerId, course, null, (quotaSlot) =>
-    StudentDocumentItem.create({ ...document, studentSubject: course._id, quotaSlot }));
+  if (course) {
+    if (await hasSubjectDeletion(ownerId, course._id)) throw courseDeleting();
+    return withQuotaSlot(ownerId, course, null, (quotaSlot) =>
+      StudentDocumentItem.create({ ...document, studentSubject: course._id, quotaSlot }));
+  }
 
   // Older upload clients use a catalog tag, or no tag at all.
   const activeCount = await StudentDocumentItem.countDocuments({ owner: ownerId, status: 'active' });
@@ -138,6 +154,7 @@ async function update(id, requesterId, data) {
   if (course && item.studentSubject && String(item.studentSubject) !== String(course._id)) {
     throw ApiError.badRequest('Không thể chuyển tài liệu đã gắn môn');
   }
+  const previousScope = { concept: item.concept ?? null, knowledgeNode: item.knowledgeNode ?? null };
   await validateNode(requesterId, course?._id ?? item.studentSubject, data.knowledgeNode);
   if (data.title !== undefined) item.title = data.title;
   if (data.documentRole !== undefined) item.documentRole = data.documentRole;
@@ -145,18 +162,39 @@ async function update(id, requesterId, data) {
   if (data.tags !== undefined) item.tags = [...new Set(data.tags)];
   if (data.important !== undefined) item.important = data.important;
   if (data.knowledgeNode !== undefined) item.knowledgeNode = data.knowledgeNode;
-  if (data.concept !== undefined && !item.studentSubject) item.concept = data.concept || null;
-  item.updatedBy = requesterId;
-  if (course && !item.studentSubject) {
-    item.studentSubject = course._id;
-    item.concept = course.concept;
-    await withQuotaSlot(requesterId, course, item._id, async (quotaSlot) => {
-      item.quotaSlot = quotaSlot;
-      await item.save();
-    });
-    return item;
+  const assigningCourse = course && !item.studentSubject;
+  const conceptChanged = !item.studentSubject && data.concept !== undefined && String(item.concept) !== String(data.concept);
+  if (assigningCourse || conceptChanged) {
+    item.$where = { owner: item.owner, status: 'active', studentSubject: null };
+    item.concept = assigningCourse ? course.concept : data.concept || null;
+    // Update the AI proposal's scope even when the file itself did not change.
+    item.set('documentAi', undefined);
+    item.markModified('documentAi');
   }
-  await item.save();
+  item.updatedBy = requesterId;
+  try {
+    if (assigningCourse) {
+      if (await hasSubjectDeletion(requesterId, course._id)) throw courseDeleting();
+      item.studentSubject = course._id;
+      await withQuotaSlot(requesterId, course, item._id, (quotaSlot) => {
+        item.quotaSlot = quotaSlot;
+        return item.save();
+      });
+      if (await hasSubjectDeletion(requesterId, course._id)) {
+        // Keep the pre-existing file if the deletion has not claimed it yet.
+        await StudentDocumentItem.updateOne(
+          { _id: item._id, owner: requesterId, studentSubject: course._id, status: 'active', deletedAt: null },
+          { $set: { studentSubject: null, ...previousScope }, $unset: { quotaSlot: 1 } },
+        );
+        throw courseDeleting();
+      }
+    } else {
+      await item.save();
+    }
+  } catch (error) {
+    if (error.name === 'DocumentNotFoundError') throw ApiError.conflict('Tài liệu đã thay đổi. Hãy tải lại danh sách và thử lại.');
+    throw error;
+  }
   return item;
 }
 
@@ -256,4 +294,4 @@ async function analyzeDocument(id, requesterId, expectedFileUrl) {
     .populate('suggestedConcepts', 'name');
 }
 
-module.exports = { list, getOwned, create, update, remove, analyzeDocument, replaceVersion };
+module.exports = { list, getOwned, create, confirmCreatedDocumentCourse, update, remove, analyzeDocument, replaceVersion };

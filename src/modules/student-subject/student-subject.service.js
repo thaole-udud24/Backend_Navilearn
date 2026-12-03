@@ -3,6 +3,35 @@ const { parsePagination, buildMeta } = require('../../utils/pagination');
 const StudentSubjectItem = require('./student-subject.model');
 const Concept = require('../knowledge/knowledge.model');
 
+function duplicateSubject(data) {
+  return ApiError.conflict(data.concept ? 'Bạn đã thêm môn học này rồi' : 'Bạn đã có môn học cùng tên rồi', 'ALREADY_ADDED');
+}
+
+async function getAvailableIdentity(owner, { concept, customTitle }, excludeId) {
+  const title = customTitle?.trim();
+  if (!concept && !title) return undefined;
+
+  const match = concept ? { concept } : {
+    concept: null,
+    customTitle: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+  };
+  await StudentSubjectItem.init();
+  // Match pre-existing entries as well as those written with a unique identity key.
+  if (await StudentSubjectItem.findOne({ owner, ...match, ...(excludeId ? { _id: { $ne: excludeId } } : {}) })) {
+    throw duplicateSubject({ concept });
+  }
+  return concept ? `catalog:${String(concept).toLowerCase()}` : `custom:${title.toLowerCase()}`;
+}
+
+async function saveWithIdentity(data, write) {
+  try {
+    return await write();
+  } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.identityKey) throw duplicateSubject(data);
+    throw error;
+  }
+}
+
 // Only a top-level Concept (no parent) stands in for "môn học" — picking a Chapter/Topic/Concept
 // further down the tree would make "Khoá học của tôi" show chapters instead of subjects.
 async function assertTopLevelConcept(conceptId) {
@@ -18,25 +47,17 @@ async function assertTopLevelConcept(conceptId) {
 }
 
 async function create(ownerId, data) {
-  if (data.concept) {
-    await assertTopLevelConcept(data.concept);
-    const existing = await StudentSubjectItem.findOne({ owner: ownerId, concept: data.concept });
-    if (existing) throw ApiError.conflict('Bạn đã thêm môn học này rồi', 'ALREADY_ADDED');
-    return StudentSubjectItem.create({ owner: ownerId, createdBy: ownerId, concept: data.concept });
-  }
-
-  const existingCustom = await StudentSubjectItem.findOne({
-    owner: ownerId,
-    customTitle: new RegExp(`^${data.customTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
-  });
-  if (existingCustom) throw ApiError.conflict('Bạn đã có môn học cùng tên rồi', 'ALREADY_ADDED');
-  return StudentSubjectItem.create({
+  if (data.concept) await assertTopLevelConcept(data.concept);
+  const identityKey = await getAvailableIdentity(ownerId, data);
+  return saveWithIdentity(data, () => StudentSubjectItem.create({
     owner: ownerId,
     createdBy: ownerId,
+    concept: data.concept,
     customTitle: data.customTitle,
     customDescription: data.customDescription,
     customColor: data.customColor,
-  });
+    identityKey,
+  }));
 }
 
 async function listForOwner(ownerId, query) {
@@ -93,17 +114,21 @@ async function getOwnedDeleted(id, requester) {
 
 async function restore(id, requester) {
   const item = await getOwnedDeleted(id, requester);
+  item.identityKey = await getAvailableIdentity(requester.id, item, item._id);
   item.deletedAt = null;
   item.updatedBy = requester.id;
-  await item.save();
+  await saveWithIdentity(item, () => item.save());
   return item;
 }
 
 async function update(id, requester, { archived, ...data }) {
   const item = await getOwned(id, requester);
+  if (!item.concept && data.customTitle && data.customTitle.trim().toLowerCase() !== item.customTitle?.trim().toLowerCase()) {
+    item.identityKey = await getAvailableIdentity(requester.id, data, item._id);
+  }
   if (archived !== undefined) item.archivedAt = archived ? item.archivedAt ?? new Date() : null;
   Object.assign(item, data, { updatedBy: requester.id });
-  await item.save();
+  await saveWithIdentity(item, () => item.save());
   return item;
 }
 

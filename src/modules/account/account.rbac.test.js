@@ -2,6 +2,8 @@ process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test_access_se
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+jest.mock('../../shared/access-session');
+
 const app = require('../../app');
 const service = require('./account.rbac.service');
 const { ROLE_CATALOG, PERMISSION_MATRIX, effectivePermissions } = require('./account.rbac.permissions');

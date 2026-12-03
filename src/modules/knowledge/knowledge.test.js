@@ -1,4 +1,4 @@
-const { createSchema } = require('./knowledge.validation');
+const { createSchema, searchQuerySchema } = require('./knowledge.validation');
 
 describe('knowledge module', () => {
   it('createSchema rejects empty name', () => {
@@ -16,6 +16,8 @@ jest.mock('./knowledge.model', () => ({
   findById: jest.fn(),
   findOne: jest.fn(),
 }));
+jest.mock('./knowledge.personal.model', () => ({ find: jest.fn() }));
+jest.mock('../student-subject/student-subject.model', () => ({ findOne: jest.fn() }));
 
 // A thenable mongoose-query-like stub: every chained call (sort/skip/limit/select/populate)
 // returns itself, resolving to `result` when awaited — matches how the service now chains
@@ -31,6 +33,32 @@ function queryStub(result) {
   };
   return stub;
 }
+
+describe('personal knowledge search', () => {
+  const PersonalConcept = require('./knowledge.personal.model');
+  const StudentSubject = require('../student-subject/student-subject.model');
+  const { searchNodes } = require('./knowledge.personal.service');
+
+  it('combines exam-focus and archived flags with the search term', async () => {
+    const personalConcept = (id, status, examFocus, name = 'Giới hạn') => ({
+      _id: id, id, name, status, examFocus, description: '', prerequisites: [], studentSubject: 'course-1',
+    });
+    StudentSubject.findOne.mockReturnValue(queryStub({ _id: 'course-1' }));
+    PersonalConcept.find.mockReturnValue(queryStub([
+      personalConcept('active-focus', 'active', true),
+      personalConcept('archived-focus', 'archived', true),
+      personalConcept('active-other', 'active', false),
+      personalConcept('wrong-term', 'active', true, 'Đạo hàm'),
+    ]));
+
+    const { q, ...filters } = searchQuerySchema.parse({ q: 'giới hạn', includeArchived: 'true', examFocus: 'true' });
+    const filtered = await searchNodes('course-1', 'owner', q, filters);
+    expect(filtered.map(({ id }) => id)).toEqual(['active-focus', 'archived-focus']);
+
+    const defaults = await searchNodes('course-1', 'owner', q);
+    expect(defaults.map(({ id }) => id)).toEqual(['active-focus', 'active-other']);
+  });
+});
 
 describe('knowledge list() status filter (security)', () => {
   const Concept = require('./knowledge.model');

@@ -160,7 +160,7 @@ async function getTree(subjectId, ownerId, { includeArchived = false, examFocus 
   };
 }
 
-async function searchNodes(subjectId, ownerId, q, { includeArchived = false } = {}) {
+async function searchNodes(subjectId, ownerId, q, { includeArchived = false, examFocus } = {}) {
   const subject = await getOwnedSubject(subjectId, ownerId);
   const all = await subjectNodes(ownerId, subject._id);
   const byId = new Map(all.map((n) => [String(n._id), n]));
@@ -176,6 +176,7 @@ async function searchNodes(subjectId, ownerId, q, { includeArchived = false } = 
   };
   return all
     .filter((n) => includeArchived || n.status === 'active')
+    .filter((n) => examFocus === undefined || n.examFocus === examFocus)
     .filter((n) => n.name.toLowerCase().includes(needle) || n.description.toLowerCase().includes(needle))
     .map((n) => ({ ...toPublicNode(n), path: pathOf(n) }));
 }

@@ -15,15 +15,21 @@ const studentSubjectSchema = new mongoose.Schema(
     customTitle: { type: String, trim: true, maxlength: 200 },
     customDescription: { type: String, trim: true, maxlength: 500 },
     customColor: { type: String, trim: true, maxlength: 20 },
+    identityKey: { type: String, select: false },
     pinned: { type: Boolean, default: false },
     archivedAt: { type: Date, default: null },
     displayOrder: { type: Number, default: 0 },
   },
-  { timestamps: true },
+  { timestamps: true, toJSON: { transform: (_doc, fields) => { delete fields.identityKey; } } },
 );
 
 studentSubjectSchema.plugin(softDeletePlugin);
 studentSubjectSchema.plugin(auditPlugin);
 studentSubjectSchema.index({ owner: 1, createdAt: -1 });
+// Existing data can contain duplicates. Guard new writes without modifying those records on startup.
+studentSubjectSchema.index({ owner: 1, identityKey: 1 }, {
+  unique: true,
+  partialFilterExpression: { deletedAt: null, identityKey: { $type: 'string' } },
+});
 
 module.exports = mongoose.model('StudentSubjectItem', studentSubjectSchema);

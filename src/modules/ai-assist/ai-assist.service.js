@@ -12,6 +12,7 @@ const assessmentConfigService = require('../assessment-config/assessment-config.
 const masteryService = require('../mastery/mastery.service');
 const planningService = require('../planning/planning.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
+const { ROLES } = require('../../shared/roles');
 const { retrieveContext } = require('../student-document/document-ai.service');
 const documentLogger = require('../../config/logger');
 const aiHelpService = require('./ai-help.service');
@@ -146,26 +147,40 @@ async function gradeEssay(ownerId, { conceptId, referenceAnswer, studentText }) 
   return { scorePercent, feedback, rubricApplied: Boolean(rubric) };
 }
 
+async function resolveAnswerScope(ownerId, subjectId, conceptId) {
+  if (!subjectId) return null;
+  const conceptIds = await resolveSubjectConceptIds(subjectId, { id: ownerId, role: ROLES.STUDENT });
+  if (conceptId && !conceptIds.some((id) => String(id).toLowerCase() === conceptId.toLowerCase())) {
+    throw ApiError.badRequest('Kiến thức không thuộc môn học đã chọn.', 'CONCEPT_OUTSIDE_SUBJECT');
+  }
+  return conceptIds;
+}
+
 // UC-AIA-11: a standalone "what would the AI say" preview — does not touch any grade or attempt.
-async function essayFeedback(ownerId, { conceptId, questionText, answerText, assessmentItemId }) {
-  await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, conceptId);
-  const personalization = await buildPersonalizationContext(ownerId, conceptId);
+async function essayFeedback(ownerId, { conceptId, subjectId, questionText, answerText, assessmentItemId }) {
+  const scopedSubjectId = assessmentItemId ? undefined : subjectId;
+  await resolveAnswerScope(ownerId, scopedSubjectId, conceptId);
+  const feedbackConceptId = conceptId ?? scopedSubjectId;
+  await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, feedbackConceptId);
+  const personalization = await buildPersonalizationContext(ownerId, feedbackConceptId);
   const prompt = `Give short, constructive feedback on this essay answer.\nQuestion: ${questionText}\nAnswer: ${answerText}\n${personalization}`;
   const { answer: feedback } = await ai.ask(prompt, 'essay_feedback');
   await AiAssistItem.create({
     owner: ownerId,
-    concept: conceptId ?? null,
+    concept: feedbackConceptId ?? null,
     kind: 'essay_feedback',
     prompt,
     response: feedback,
   });
-  await aiHelpService.recordHelp(ownerId, assessmentItemId, conceptId, 'essay_feedback');
+  await aiHelpService.recordHelp(ownerId, assessmentItemId, feedbackConceptId, 'essay_feedback');
   return { feedback };
 }
 
 // UC-AIA-02: grounded Q&A — "source" is the matched concept's own description until a document store
 // (SUB module) exists to cite from directly.
-async function askWithSource(ownerId, { question, concept: conceptId, assessmentItemId, questionId }) {
+async function askWithSource(ownerId, { question, concept: conceptId, subjectId, assessmentItemId, questionId }) {
+  const scopedSubjectId = assessmentItemId ? undefined : subjectId;
+  const conceptIds = await resolveAnswerScope(ownerId, scopedSubjectId, conceptId);
   let concept = conceptId ? await Concept.findById(conceptId) : null;
   if (assessmentItemId && mongoose.isValidObjectId(assessmentItemId)) {
     const attempt = await AssessmentItem.findOne({
@@ -190,9 +205,12 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
   if (!concept) {
     const terms = tokenize(question);
     concept = terms.length
-      ? await Concept.findOne({ status: 'active', name: new RegExp(terms[0], 'i') })
+      ? await Concept.findOne({
+        status: 'active', name: new RegExp(terms[0], 'i'), ...(conceptIds ? { _id: { $in: conceptIds } } : {}),
+      })
       : null;
   }
+  if (!concept && scopedSubjectId) concept = await Concept.findById(scopedSubjectId);
 
   await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, concept?.id);
   const personalization = await buildPersonalizationContext(ownerId, concept?.id);
@@ -200,7 +218,7 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
     ? `Source material: "${concept.name}" — ${concept.description || '(no description)'}`
     : '';
   const prompt = `Answer the student's question using the source material when relevant, and say what you used.\nQuestion: ${question}\n${groundingText}\n${personalization}`;
-  const chunks = assessmentItemId ? [] : await retrieveContext(ownerId, question).catch((error) => {
+  const chunks = assessmentItemId ? [] : await retrieveContext(ownerId, question, conceptIds).catch((error) => {
     documentLogger.warn({ errorCode: error.code ?? error.name }, 'Document context retrieval failed');
     return [];
   });
@@ -221,7 +239,7 @@ async function askWithSource(ownerId, { question, concept: conceptId, assessment
     ({ type, documentId, label, ordinal, citationIndex: index + 1 })));
   await AiAssistItem.create({
     owner: ownerId,
-    concept: concept?.id ?? null,
+    concept: concept?.id ?? scopedSubjectId ?? null,
     kind: 'qa',
     prompt,
     response: answer,
