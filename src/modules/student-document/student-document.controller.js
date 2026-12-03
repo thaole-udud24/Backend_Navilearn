@@ -46,6 +46,8 @@ const createCtrl = asyncHandler(async (req, res) => {
     await cleanupUploadedFiles(req);
     throw error;
   }
+  // At this point the record owns the file. Keep filesystem cleanup in the deletion service.
+  await service.confirmCreatedDocumentCourse(item);
   return created(res, await analyzeSavedFile(req, item), 'Đã tải lên tài liệu');
 });
 

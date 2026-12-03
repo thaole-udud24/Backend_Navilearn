@@ -3,6 +3,10 @@ jest.mock('../knowledge/knowledge.model');
 jest.mock('../knowledge/knowledge.service', () => ({ getDescendantIds: jest.fn() }));
 jest.mock('../student-subject/student-subject.model');
 jest.mock('./student-document.extract');
+jest.mock('../data-retention/learning-deletion.service', () => ({
+  deletePermanently: jest.fn(),
+  hasSubjectDeletion: jest.fn(),
+}));
 
 describe('replacement processing', () => {
   const service = require('./student-document.service');
@@ -101,9 +105,13 @@ describe('student-document service', () => {
   const StudentDocumentItem = require('./student-document.model');
   const StudentSubjectItem = require('../student-subject/student-subject.model');
   const { getDescendantIds } = require('../knowledge/knowledge.service');
+  const { deletePermanently, hasSubjectDeletion } = require('../data-retention/learning-deletion.service');
   const service = require('./student-document.service');
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    hasSubjectDeletion.mockReset().mockResolvedValue(null);
+  });
 
   it('skips automatic analysis if a newer file has already replaced the target version', async () => {
     StudentDocumentItem.findById.mockResolvedValue({
@@ -187,6 +195,82 @@ describe('student-document service', () => {
         sizeBytes: 1024,
       }),
     );
+  });
+
+  it('rejects a new upload as soon as permanent course deletion is recorded', async () => {
+    StudentSubjectItem.findOne.mockResolvedValue({ _id: 'course1', concept: null });
+    hasSubjectDeletion.mockResolvedValue({ _id: 'deletion1' });
+    const file = { filename: 'f.pdf', originalname: 'f.pdf', mimetype: 'application/pdf', size: 1024 };
+
+    await expect(service.create('student1', { title: 'Document', studentSubject: 'course1' }, file))
+      .rejects.toMatchObject({ code: 'SUBJECT_DELETING', status: 409 });
+
+    expect(hasSubjectDeletion).toHaveBeenCalledWith('student1', 'course1');
+    expect(StudentDocumentItem.create).not.toHaveBeenCalled();
+  });
+
+  it('registers cleanup when an in-flight upload is saved after course deletion starts', async () => {
+    const fs = require('fs');
+    const { createCtrl } = require('./student-document.controller');
+    const unlink = jest.spyOn(fs.promises, 'unlink').mockResolvedValue(undefined);
+    StudentSubjectItem.findOne.mockResolvedValue({ _id: 'course1', concept: null });
+    StudentDocumentItem.distinct.mockResolvedValue([]);
+    StudentDocumentItem.create.mockResolvedValue({ _id: 'd1', owner: 'student1', studentSubject: 'course1' });
+    hasSubjectDeletion.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: 'deletion1' });
+    const file = { path: 'synthetic.pdf', filename: 'f.pdf', originalname: 'f.pdf', mimetype: 'application/pdf', size: 1024 };
+    const next = jest.fn();
+
+    try {
+      await createCtrl({ body: { title: 'Document', studentSubject: 'course1' }, user: { id: 'student1' }, file }, {}, next);
+
+      expect(StudentDocumentItem.create).toHaveBeenCalledWith(expect.objectContaining({ studentSubject: 'course1' }));
+      expect(deletePermanently).toHaveBeenCalledWith('document', 'd1', 'student1');
+      expect(unlink).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ code: 'SUBJECT_DELETING', status: 409 }));
+    } finally {
+      unlink.mockRestore();
+    }
+  });
+
+  it('keeps a committed file when the post-save deletion check cannot reach the database', async () => {
+    const fs = require('fs');
+    const { createCtrl } = require('./student-document.controller');
+    const unlink = jest.spyOn(fs.promises, 'unlink').mockResolvedValue(undefined);
+    const error = new Error('deletion lookup failed');
+    StudentSubjectItem.findOne.mockResolvedValue({ _id: 'course1', concept: null });
+    StudentDocumentItem.distinct.mockResolvedValue([]);
+    StudentDocumentItem.create.mockResolvedValue({ _id: 'd1', owner: 'student1', studentSubject: 'course1' });
+    hasSubjectDeletion.mockResolvedValueOnce(null).mockRejectedValueOnce(error);
+    const file = { path: 'synthetic.pdf', filename: 'f.pdf', originalname: 'f.pdf', mimetype: 'application/pdf', size: 1024 };
+    const next = jest.fn();
+
+    try {
+      await createCtrl({ body: { title: 'Document', studentSubject: 'course1' }, user: { id: 'student1' }, file }, {}, next);
+      expect(next).toHaveBeenCalledWith(error);
+      expect(unlink).not.toHaveBeenCalled();
+    } finally {
+      unlink.mockRestore();
+    }
+  });
+
+  it('reverts a late course assignment without deleting the original document', async () => {
+    const item = {
+      _id: 'd1', owner: 'student1', status: 'active', studentSubject: null, concept: 'catalog1',
+      set: jest.fn(), markModified: jest.fn(), save: jest.fn(),
+    };
+    StudentDocumentItem.findById.mockResolvedValue(item);
+    StudentDocumentItem.distinct.mockResolvedValue([]);
+    StudentSubjectItem.findOne.mockResolvedValue({ _id: 'course1', concept: null });
+    hasSubjectDeletion.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: 'deletion1' });
+
+    await expect(service.update('d1', 'student1', { studentSubject: 'course1' }))
+      .rejects.toMatchObject({ code: 'SUBJECT_DELETING', status: 409 });
+
+    expect(StudentDocumentItem.updateOne).toHaveBeenCalledWith(
+      { _id: 'd1', owner: 'student1', studentSubject: 'course1', status: 'active', deletedAt: null },
+      { $set: { studentSubject: null, concept: 'catalog1', knowledgeNode: null }, $unset: { quotaSlot: 1 } },
+    );
+    expect(deletePermanently).not.toHaveBeenCalled();
   });
 
   it('create rejects once the per-owner cap is reached', async () => {
