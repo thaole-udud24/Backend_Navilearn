@@ -12,6 +12,11 @@ const { toCsv, escapeCell } = require('./account.csv');
 const { generateOtp, sha256, safeEqual } = require('./account.crypto');
 const { toAdminUser } = require('./account.public');
 const User = require('./account.auth.model');
+const Token = require('./account.token.model');
+const Session = require('./account.session.model');
+const authService = require('./account.auth.service');
+const adminService = require('./account.admin.service');
+const Deletion = require('../data-retention/learning-deletion.model');
 const otpTokens = require('./account.token.service');
 const sessions = require('./account.session.service');
 
@@ -112,7 +117,7 @@ it('does not issue a session when a previously issued email OTP belongs to a loc
     const response = await request(app).post('/api/v1/auth/verify-email').send({ email, otp: '123456' });
     expect(response.status).toBe(403);
     expect(update).toHaveBeenCalledWith(
-      { _id: id, email, isActive: true, emailVerified: { $ne: true } },
+      { _id: id, email, isActive: true, emailVerified: { $ne: true }, emailRevision: { $in: [null, 0] } },
       { $set: { emailVerified: true } },
       { new: true },
     );
@@ -120,6 +125,116 @@ it('does not issue a session when a previously issued email OTP belongs to a loc
   } finally {
     [findUser, update, consume, issueSession].forEach((mock) => mock.mockRestore());
   }
+});
+
+describe('account state and credential transitions', () => {
+  const id = '64b000000000000000000001';
+  const sid = '64b000000000000000000002';
+  const otherId = '64b000000000000000000003';
+  const account = { id, email: 'fixture@example.com', fullName: 'Fixture Account', role: 'student', isActive: true, emailVerified: true };
+  const ticket = { _id: sid, user: id, tokenHash: 'ticket-hash' };
+  const reset = { resetToken: 'fixture-reset-token', password: 'a longer test passphrase' };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('keeps the last verified active administrator when the only other administrator is unverified', async () => {
+    const verified = { ...account, role: 'admin' };
+    const unverified = { id: otherId, role: 'admin', isActive: true, emailVerified: false };
+    jest.spyOn(User, 'findById').mockResolvedValue(verified);
+    jest.spyOn(User, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(Deletion, 'distinct').mockReturnValue({ read: async () => [] });
+    const reserve = jest.spyOn(User, 'findOneAndUpdate').mockReturnValue({ lean: async () => verified });
+    const release = jest.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+    const count = jest.spyOn(User, 'countDocuments').mockImplementation((query) => ({
+      read: async () => Number(query.emailVerified === undefined || query.emailVerified === unverified.emailVerified),
+    }));
+
+    await expect(adminService.update({ id }, id, { role: 'student' })).rejects.toMatchObject({ code: 'LAST_ADMIN' });
+    expect(count).toHaveBeenCalledWith({
+      role: 'admin', isActive: true, emailVerified: true,
+      _id: { $ne: id, $nin: [] }, adminRestriction: null, pendingDeletionAt: null,
+    });
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(
+      { _id: id, 'adminRestriction.claim': expect.any(String) },
+      { $unset: { adminRestriction: 1 } },
+      { timestamps: false },
+    );
+  });
+
+  it('rejects an OTP issued under the old email revision', async () => {
+    const find = jest.spyOn(Token, 'findOne').mockReturnValue({ sort: jest.fn().mockResolvedValue(null) });
+    await expect(otpTokens.consumeOtp({ ...account, emailRevision: 1 }, Token.TOKEN_TYPES.VERIFY_EMAIL, '123456'))
+      .rejects.toMatchObject({ code: 'OTP_INVALID' });
+    expect(find).toHaveBeenCalledWith({ user: id, type: Token.TOKEN_TYPES.VERIFY_EMAIL, emailRevision: 1 });
+  });
+
+  it('stamps new credentials with the email revision and only replaces tickets for that revision', async () => {
+    const clear = jest.spyOn(Token, 'deleteMany').mockResolvedValue({ deletedCount: 0 });
+    const create = jest.spyOn(Token, 'create').mockResolvedValue({});
+    await otpTokens.issueOtp({ ...account, emailRevision: 2 }, Token.TOKEN_TYPES.RESET_OTP, { enforceCooldown: false });
+    await otpTokens.issueResetTicket({ ...account, emailRevision: 2 });
+    expect(clear).toHaveBeenNthCalledWith(1, { user: id, type: Token.TOKEN_TYPES.RESET_OTP, emailRevision: 2 });
+    expect(clear).toHaveBeenNthCalledWith(2, { user: id, type: Token.TOKEN_TYPES.RESET_TICKET, emailRevision: 2 });
+    expect(create).toHaveBeenNthCalledWith(1, expect.objectContaining({ emailRevision: 2, type: Token.TOKEN_TYPES.RESET_OTP }));
+    expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({ emailRevision: 2, type: Token.TOKEN_TYPES.RESET_TICKET }));
+  });
+
+  it('rejects a reset ticket for the old email before consuming the ticket or updating the account', async () => {
+    jest.spyOn(otpTokens, 'loadResetTicket').mockResolvedValue(ticket);
+    jest.spyOn(User, 'findById').mockResolvedValue({ ...account, emailRevision: 1 });
+    const consume = jest.spyOn(otpTokens, 'consumeResetTicket');
+    const update = jest.spyOn(User, 'updateOne');
+
+    await expect(authService.resetPassword(reset)).rejects.toMatchObject({ code: 'RESET_TOKEN_INVALID' });
+    expect(consume).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('allows a corrected password to use a still-valid legacy reset ticket', async () => {
+    jest.spyOn(otpTokens, 'loadResetTicket').mockResolvedValue(ticket);
+    jest.spyOn(User, 'findById').mockResolvedValue(account);
+    const remove = jest.spyOn(Token, 'deleteOne').mockResolvedValue({ deletedCount: 1 });
+    const update = jest.spyOn(User, 'updateOne').mockResolvedValue({ matchedCount: 1 });
+    const revoke = jest.spyOn(sessions, 'revokeAllSessions').mockResolvedValue({ deletedCount: 2 });
+
+    await expect(authService.resetPassword({ ...reset, password: 'Password123' })).rejects.toMatchObject({ status: 400 });
+    expect(remove).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    await expect(authService.resetPassword(reset)).resolves.toEqual({ reset: true });
+    expect(remove).toHaveBeenCalledWith({ _id: sid, tokenHash: ticket.tokenHash, expiresAt: { $gt: expect.any(Date) } });
+    expect(update).toHaveBeenCalledWith(
+      { _id: id, email: account.email, emailRevision: { $in: [null, 0] } },
+      { $set: expect.objectContaining({ emailVerified: true, passwordHash: expect.any(String) }) },
+    );
+    expect(revoke).toHaveBeenCalledWith(id);
+  });
+
+  it('rejects the second use of the same reset ticket after another request consumes it', async () => {
+    jest.spyOn(Token, 'deleteOne').mockResolvedValueOnce({ deletedCount: 1 }).mockResolvedValueOnce({ deletedCount: 0 });
+    await expect(otpTokens.consumeResetTicket(ticket)).resolves.toBeUndefined();
+    await expect(otpTokens.consumeResetTicket(ticket)).rejects.toMatchObject({ code: 'RESET_TOKEN_INVALID' });
+  });
+
+  it('issues distinct refresh tokens and recognizes a concurrent rotation as stale', async () => {
+    const previous = jwt.sign({ sub: id, role: account.role, sid }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d' });
+    const hash = sha256(previous);
+    jest.spyOn(Session, 'findOne').mockResolvedValue({ id: sid, tokenHash: hash });
+    const update = jest.spyOn(Session, 'updateOne').mockResolvedValueOnce({ matchedCount: 1 })
+      .mockResolvedValue({ matchedCount: 0 });
+    jest.spyOn(Session, 'exists').mockResolvedValueOnce({ _id: sid }).mockResolvedValueOnce(null);
+    const loadUser = async () => account;
+
+    const fresh = await sessions.rotateSession(previous, loadUser);
+    expect(fresh.refreshToken).not.toBe(previous);
+    expect(jwt.decode(fresh.refreshToken).jti).toEqual(expect.any(String));
+    expect(update).toHaveBeenCalledWith(
+      { _id: sid, user: id, tokenHash: hash, expiresAt: { $gt: expect.any(Date) } },
+      { $set: expect.objectContaining({ tokenHash: sha256(fresh.refreshToken) }) },
+    );
+    await expect(sessions.rotateSession(previous, loadUser)).rejects.toMatchObject({ status: 401, code: 'SESSION_ALREADY_REFRESHED' });
+    await expect(sessions.rotateSession(previous, loadUser)).rejects.toMatchObject({ status: 401, code: 'UNAUTHORIZED' });
+  });
 });
 
 // N14 "Nhắc học": giờ nhắc + ngày nghỉ mặc định, both optional (student-level DEFAULTS only).
@@ -143,6 +258,16 @@ describe('updateProfileSchema (N14 notificationHour/defaultRestDays)', () => {
 describe('access control', () => {
   const tokenFor = (role) =>
     jwt.sign({ sub: '64b000000000000000000001', role, sid: 'x' }, process.env.JWT_ACCESS_SECRET);
+
+  it.each([
+    '/admin/audit-logs?page=1.5',
+    '/admin/audit-logs?page=Infinity',
+    '/admin/users/64b000000000000000000001/login-logs?limit=2.5',
+  ])('rejects invalid admin pagination before querying the database (%s)', async (path) => {
+    const res = await request(app).get(`/api/v1${path}`).set('Authorization', `Bearer ${tokenFor('admin')}`);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
 
   it('GET /me/profile without a token returns 401', async () => {
     const res = await request(app).get('/api/v1/me/profile');

@@ -11,6 +11,7 @@ const { toAdminUser } = require('./account.public');
 const { assertPassword } = require('./account.password.policy');
 const { revokeAllSessions } = require('./account.session.service');
 const { deletePermanently } = require('../data-retention/learning-deletion.service');
+const { applyAccountRestriction, accountChanged, stageAccountDeletion } = require('./account.admin.guard');
 const { toCsv } = require('./account.csv');
 
 const EXPORT_LIMIT = 5000;
@@ -36,15 +37,6 @@ async function loadUser(id) {
   const user = await User.findById(id);
   if (!user) throw ApiError.notFound('User not found');
   return user;
-}
-
-/** BR-30: there must always be at least one active ADMIN left after the change. */
-async function assertNotLastAdmin(user) {
-  if (user.role !== ROLES.ADMIN || !user.isActive) return;
-  const others = await User.countDocuments({ role: ROLES.ADMIN, isActive: true, _id: { $ne: user.id } });
-  if (others === 0) {
-    throw ApiError.conflict('Hệ thống phải luôn còn ít nhất một quản trị viên đang hoạt động', 'LAST_ADMIN');
-  }
 }
 
 /** BIZ-ACC-02 */
@@ -116,34 +108,33 @@ async function create(actor, { email, fullName, role, password }) {
 /** BIZ-ACC-07 */
 async function update(actor, id, data) {
   let user = await loadUser(id);
+  if (user.pendingDeletionAt) throw accountChanged();
   const before = { email: user.email, fullName: user.fullName, role: user.role };
   const emailChanged = data.email && data.email !== user.email;
   const roleChanged = data.role && data.role !== user.role;
 
   if (emailChanged && await User.findOne({ email: data.email, _id: { $ne: user.id } })) throw emailExists();
-  if (roleChanged) await assertNotLastAdmin(user);
-
-  if (emailChanged) {
-    // Write both changes together so a Google link racing this update cannot survive the old email.
-    const changes = { email: data.email };
-    if (data.fullName) changes.fullName = data.fullName;
-    if (roleChanged) changes.role = data.role;
-    try {
-      user = await User.findOneAndUpdate(
-        { _id: id, email: before.email, role: before.role },
-        { $set: changes, $unset: { googleSubject: '' } },
-        { new: true, runValidators: true },
-      );
-    } catch (error) {
-      if (error?.code === 11000) throw emailExists();
-      throw error;
+  const changes = {
+    $set: {
+      ...(emailChanged ? { email: data.email } : {}),
+      ...(data.fullName ? { fullName: data.fullName } : {}),
+      ...(roleChanged ? { role: data.role } : {}),
+    },
+    // Invalidate the old mailbox's verification methods in the same write as the address change.
+    ...(emailChanged ? { $inc: { emailRevision: 1 }, $unset: { googleSubject: '' } } : {}),
+  };
+  const expected = { email: before.email, role: before.role };
+  try {
+    if (roleChanged && data.role !== ROLES.ADMIN) {
+      user = await applyAccountRestriction(id, changes, expected);
+    } else {
+      user = await User.findOneAndUpdate({ _id: id, ...expected, pendingDeletionAt: null }, changes, { new: true, runValidators: true });
     }
-    if (!user) throw ApiError.conflict('User changed while editing. Please try again.', 'ACCOUNT_CHANGED');
-  } else {
-    if (data.fullName) user.fullName = data.fullName;
-    if (roleChanged) user.role = data.role;
-    await user.save();
+  } catch (error) {
+    if (error?.code === 11000) throw emailExists();
+    throw error;
   }
+  if (!user) throw accountChanged();
   // Tokens carry the role, so a role change must force a fresh login.
   if (roleChanged) await revokeAllSessions(user.id);
 
@@ -163,32 +154,26 @@ async function lock(actor, id, { reason }) {
   const user = await loadUser(id);
   if (user.id === actor.id)
     throw ApiError.badRequest('Bạn không thể tự khóa tài khoản của mình', 'CANNOT_LOCK_SELF');
-  await assertNotLastAdmin(user);
-  user.isActive = false;
-  user.lockReason = reason;
-  user.lockedAt = new Date();
-  await user.save();
-  await revokeAllSessions(user.id);
+  const locked = await applyAccountRestriction(id, { $set: { isActive: false, lockReason: reason, lockedAt: new Date() } });
+  await revokeAllSessions(locked.id);
   await audit.record({
     actorId: actor.id,
     action: 'user.lock',
     targetType: 'user',
-    targetId: user.id,
+    targetId: locked.id,
     meta: { reason },
     ip: actor.ip,
   });
-  return toAdminUser(user);
+  return toAdminUser(locked);
 }
 
 /** BIZ-ACC-08 */
 async function unlock(actor, id) {
-  const user = await loadUser(id);
-  user.isActive = true;
-  user.lockReason = null;
-  user.lockedAt = null;
-  user.failedAttempts = 0;
-  user.lockUntil = null;
-  await user.save();
+  const target = await loadUser(id);
+  const user = await User.findOneAndUpdate({ _id: target.id, pendingDeletionAt: null }, {
+    $set: { isActive: true, lockReason: null, lockedAt: null, failedAttempts: 0, lockUntil: null },
+  }, { new: true });
+  if (!user) throw accountChanged();
   await audit.record({
     actorId: actor.id,
     action: 'user.unlock',
@@ -204,7 +189,7 @@ async function remove(actor, id) {
   const user = await loadUser(id);
   if (user.id === actor.id)
     throw ApiError.badRequest('Bạn không thể tự xóa tài khoản của mình', 'CANNOT_DELETE_SELF');
-  await assertNotLastAdmin(user);
+  await stageAccountDeletion(user);
   // An ADMIN's records (question bank, concepts...) are shared content and must survive; only students own personal data.
   await deletePermanently('account', user.id, user.id);
   await audit.record({
@@ -223,7 +208,7 @@ async function loginLogs(id, query) {
   const { page, limit, skip } = parsePagination(query);
   const filter = { user: id };
   const [items, total] = await Promise.all([
-    LoginLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    LoginLog.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
     LoginLog.countDocuments(filter),
   ]);
   return {
@@ -260,7 +245,7 @@ async function auditLogs(query) {
   const { page, limit, skip } = parsePagination(query);
   const filter = query.action ? { action: query.action } : {};
   const [items, total] = await Promise.all([
-    AuditLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('actor', 'email fullName'),
+    AuditLog.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).populate('actor', 'email fullName'),
     AuditLog.countDocuments(filter),
   ]);
   return {

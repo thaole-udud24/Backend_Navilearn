@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { ROLES } = require('../../shared/roles');
 
 const dayMinutes = { type: Number, default: 0, min: 0, max: 1440 };
+const adminRestrictionSchema = new mongoose.Schema({ claim: String, expiresAt: Date }, { _id: false });
 
 // BR-56: profile + study settings. `availability` = available study minutes per weekday (input of the study plan).
 const userSchema = new mongoose.Schema(
@@ -17,6 +18,9 @@ const userSchema = new mongoose.Schema(
     lockReason: { type: String, default: null },
     lockedAt: { type: Date, default: null },
     emailVerified: { type: Boolean, default: false },
+    emailRevision: { type: Number, default: 0 },
+    adminRestriction: { type: adminRestrictionSchema },
+    pendingDeletionAt: { type: Date },
 
     // BR-46: temporary lock after too many wrong passwords.
     failedAttempts: { type: Number, default: 0 },
@@ -63,6 +67,8 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1, isActive: 1 });
+userSchema.index({ 'adminRestriction.expiresAt': 1 }, { sparse: true });
+userSchema.index({ pendingDeletionAt: 1 }, { sparse: true });
 userSchema.index({ googleSubject: 1 }, {
   unique: true,
   partialFilterExpression: { googleSubject: { $type: 'string' } },

@@ -179,8 +179,8 @@ describe('Google sign-in', () => {
     jest.spyOn(audit, 'record').mockResolvedValue({});
     await adminService.update({ id: 'admin' }, ownerId, { email: newEmail });
     expect(update).toHaveBeenCalledWith(
-      { _id: ownerId, email, role: 'student' },
-      { $set: { email: newEmail }, $unset: { googleSubject: '' } },
+      { _id: ownerId, email, role: 'student', pendingDeletionAt: null },
+      { $set: { email: newEmail }, $inc: { emailRevision: 1 }, $unset: { googleSubject: '' } },
       { new: true, runValidators: true },
     );
   });

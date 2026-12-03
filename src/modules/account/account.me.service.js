@@ -10,6 +10,7 @@ const { toProfile } = require('./account.public');
 const { assertPassword } = require('./account.password.policy');
 const { revokeAllSessions } = require('./account.session.service');
 const { deletePermanently } = require('../data-retention/learning-deletion.service');
+const { pendingDeletion, accountChanged } = require('./account.admin.guard');
 const cloudinary = require('../../integrations/cloudinary');
 
 const AVATAR_DIR = path.resolve(env.STORAGE_UPLOAD_DIR, 'avatars');
@@ -110,6 +111,11 @@ async function deleteAccount(userId, { password }) {
       { field: 'password', message: 'Mật khẩu không đúng' },
     ]);
   }
+  const pending = await User.updateOne({
+    _id: userId, role: ROLES.STUDENT, passwordHash: user.passwordHash,
+    pendingDeletionAt: null, adminRestriction: null,
+  }, { $set: pendingDeletion() });
+  if (pending.matchedCount !== 1) throw accountChanged();
   await deletePermanently('account', user.id, user.id);
 }
 

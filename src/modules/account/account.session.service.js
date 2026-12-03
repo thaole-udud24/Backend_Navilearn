@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const { isObjectIdOrHexString } = require('mongoose');
 const env = require('../../config/env');
@@ -21,10 +22,12 @@ function signAccess(user, sid) {
 function signRefresh(user, sid) {
   return jwt.sign({ sub: user.id, role: user.role, sid }, env.JWT_REFRESH_SECRET, {
     expiresIn: env.JWT_REFRESH_EXPIRES,
+    jwtid: randomUUID(),
   });
 }
 
 const MAX_SESSIONS_PER_USER = 5;
+const alreadyRefreshed = () => new ApiError(401, 'Phiên đăng nhập đã được làm mới.', 'SESSION_ALREADY_REFRESHED');
 
 async function assertActiveSession(userId, sid) {
   const session = typeof sid === 'string' && /^[\da-f]{24}$/i.test(sid) && await Session.exists({
@@ -69,19 +72,31 @@ async function rotateSession(refreshToken, loadUser) {
   const session = isObjectIdOrHexString(payload.sid) && isObjectIdOrHexString(payload.sub)
     ? await Session.findOne({ _id: payload.sid, user: payload.sub, expiresAt: { $gt: new Date() } })
     : null;
-  if (!session || !safeEqual(session.tokenHash, sha256(refreshToken))) {
-    throw ApiError.unauthorized('Session not found');
-  }
+  if (!session) throw ApiError.unauthorized('Session not found');
+  const previousHash = sha256(refreshToken);
+  if (!safeEqual(session.tokenHash, previousHash)) throw alreadyRefreshed();
   const user = await loadUser(payload.sub);
   if (!user || !user.isActive || !user.emailVerified || user.role !== payload.role) {
     await session.deleteOne();
     throw ApiError.unauthorized('Session not found');
   }
   const newRefresh = signRefresh(user, session.id);
-  session.tokenHash = sha256(newRefresh);
-  session.lastUsedAt = new Date();
-  session.expiresAt = new Date(Date.now() + msFromExpires(env.JWT_REFRESH_EXPIRES));
-  await session.save();
+  const now = new Date();
+  const refreshed = await Session.updateOne(
+    { _id: session.id, user: user.id, tokenHash: previousHash, expiresAt: { $gt: now } },
+    { $set: {
+      tokenHash: sha256(newRefresh),
+      lastUsedAt: now,
+      expiresAt: new Date(now.getTime() + msFromExpires(env.JWT_REFRESH_EXPIRES)),
+    } },
+  );
+  if (refreshed.matchedCount !== 1) {
+    const rotated = await Session.exists({
+      _id: session.id, user: user.id, expiresAt: { $gt: new Date() }, tokenHash: { $ne: previousHash },
+    });
+    if (rotated) throw alreadyRefreshed();
+    throw ApiError.unauthorized('Session not found');
+  }
   return { accessToken: signAccess(user, session.id), refreshToken: newRefresh };
 }
 

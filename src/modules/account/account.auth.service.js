@@ -86,7 +86,7 @@ async function verifyEmail({ email, otp }, ctx) {
   const user = await User.findOne({ email });
   await tokens.consumeOtp(user, TOKEN_TYPES.VERIFY_EMAIL, otp);
   const verified = await User.findOneAndUpdate(
-    { _id: user.id, email, isActive: true, emailVerified: { $ne: true } },
+    { _id: user.id, email, isActive: true, emailVerified: { $ne: true }, ...tokens.revisionFilter(user.emailRevision) },
     { $set: { emailVerified: true } },
     { new: true },
   );
@@ -312,21 +312,19 @@ async function verifyResetOtp({ email, otp }) {
 
 /** Sets a new password with a reset token (from OTP verification or from an admin-sent link). BR-49 applies. */
 async function resetPassword({ resetToken, password }) {
-  const userId = await tokens.consumeResetTicket(resetToken);
-  const user = await User.findById(userId);
-  if (!user)
-    throw ApiError.badRequest(
-      'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
-      'RESET_TOKEN_INVALID',
-    );
+  const ticket = await tokens.loadResetTicket(resetToken);
+  const user = await User.findById(ticket.user);
+  if (!user || (ticket.emailRevision ?? 0) !== (user.emailRevision ?? 0)) throw tokens.invalidResetTicket();
   assertPassword(password, { email: user.email, fullName: user.fullName });
+  const passwordHash = await bcrypt.hash(password, 10);
+  await tokens.consumeResetTicket(ticket);
 
-  user.passwordHash = await bcrypt.hash(password, 10);
-  user.failedAttempts = 0;
-  user.lockUntil = null;
-  // Resetting through an emailed code/link proves the mailbox belongs to the owner.
-  user.emailVerified = true;
-  await user.save();
+  // An email change during validation must not let a ticket for the old address verify the new one.
+  const updated = await User.updateOne(
+    { _id: user.id, email: user.email, ...tokens.revisionFilter(user.emailRevision) },
+    { $set: { passwordHash, failedAttempts: 0, lockUntil: null, emailVerified: true } },
+  );
+  if (updated.matchedCount !== 1) throw tokens.invalidResetTicket();
   await sessions.revokeAllSessions(user.id);
   return { reset: true };
 }
