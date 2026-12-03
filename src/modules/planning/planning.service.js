@@ -677,6 +677,7 @@ async function applyGoalName(goal) {
 // SUBJ-04: renaming a Concept (knowledge.service.update) must re-run applyGoalName for every
 // goal still using the auto-generated name, or those goals keep showing the subject's old name.
 async function refreshAutoNamesForConcept(conceptId) {
+  if (!/^[a-f\d]{24}$/i.test(String(conceptId ?? ''))) return;
   const goals = await PlanningGoal.find({
     nameIsCustom: false,
     $or: [{ concept: conceptId }, { subjectId: conceptId }],
