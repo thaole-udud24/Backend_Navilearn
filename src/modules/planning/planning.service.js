@@ -6,6 +6,9 @@ const QuestionItem = require('../question-bank/question-bank.model');
 const StudentDocumentItem = require('../student-document/student-document.model');
 const AssetItem = require('../asset/asset.model');
 const knowledgeService = require('../knowledge/knowledge.service');
+const Concept = require('../knowledge/knowledge.model');
+const businessRuleService = require('../business-rule/business-rule.service');
+const NotificationItem = require('../notification/notification.model');
 const accountMeService = require('../account/account.me.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { dayRange } = require('../../utils/vnTime');
@@ -39,7 +42,15 @@ async function syncMissedSessions(plans, now = new Date()) {
 // is resolved (done, cancelled or missed all count — a missed/cancelled session must not permanently
 // block the rest of the roadmap). Returns sessionId -> 'locked' | 'available' | 'completed'.
 function stageStatusMap(sessions) {
-  const ordered = [...sessions].sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+  // WP-01 hotfix (ISS-11): order by the immutable `seq` assigned at creation time, not by
+  // `startAt` — otherwise rescheduling session B to before session A would itself change which
+  // stage is "current", even though the roadmap's content/order never changed. A plan created
+  // before `seq` existed has it `null` on every session; for those (only) fall back to the old
+  // startAt-based order so they keep working until the backfill script runs.
+  const hasSeq = sessions.every((s) => s.seq != null);
+  const ordered = hasSeq
+    ? [...sessions].sort((a, b) => a.seq - b.seq)
+    : [...sessions].sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
   let previousResolved = true;
   const map = new Map();
   for (const s of ordered) {
@@ -62,17 +73,66 @@ function withStageStatus(item) {
   return plain;
 }
 
+// WP-01 hotfix: give every session that doesn't have a `seq` yet the next free number, in the
+// order they already appear (that order IS the intended stage order at creation/carry-over time).
+// Shared by create(), addSession() and confirm()'s done-session carry-over so `seq` is always
+// complete on save, regardless of which path added the session.
+function assignMissingSeq(sessions) {
+  if (!sessions || sessions.length === 0) return;
+  let nextSeq = sessions.reduce((max, s) => (s.seq != null && s.seq > max ? s.seq : max), 0) + 1;
+  for (const s of sessions) {
+    if (s.seq == null) {
+      s.seq = nextSeq;
+      nextSeq += 1;
+    }
+  }
+}
+
 // `goalId` (raw, from an untrusted request body — e.g. the manual "Tự thiết kế" create) is verified
 // owned before being trusted; callers that already resolved+verified the goal themselves (template
 // apply, AI generation, adaptive replan — see those services) pass the ready-to-use `goal` field
 // directly instead, skipping the redundant re-check.
+// Chống bấm đôi (doc §3.0.2 điểm 7): a double-click/retry on "tạo lộ trình" (AI, mẫu Admin, or a
+// manual proposal) must not leave the student with two 'proposed' plans for the same goal. No
+// client-sent idempotency_key exists yet, so this dedupes on the one thing that's actually
+// identical across a resend: same owner + same goal, created moments ago.
+const DUPLICATE_PLAN_WINDOW_MS = 10_000;
+
 async function create(ownerId, { goalId, goal, ...data }) {
   let goalRef = goal ?? null;
   if (goalId) {
     await getOwnedGoal(goalId, { id: ownerId });
     goalRef = goalId;
   }
-  const item = await PlanningItem.create({ owner: ownerId, createdBy: ownerId, goal: goalRef, ...data });
+  if (goalRef && data.status === 'proposed') {
+    // Must also match `replaces` (or its absence): a replan() proposal (replaces = that plan's id)
+    // and an unrelated fresh "tạo lộ trình mới" for the same goal (replaces = null) are two
+    // different, both-legitimate requests — deduping only on (owner, goal) would wrongly return
+    // one in place of the other if they land within the same short window.
+    const recent = await PlanningItem.findOne({
+      owner: ownerId,
+      goal: goalRef,
+      status: 'proposed',
+      replaces: data.replaces ?? null,
+      createdAt: { $gte: new Date(Date.now() - DUPLICATE_PLAN_WINDOW_MS) },
+    }).sort({ createdAt: -1 });
+    if (recent) return withStageStatus(recent);
+  }
+  assignMissingSeq(data.sessions);
+  // WP-12 (BR-N05.3): một đề xuất có hạn — quá `proposal.expire_days` chưa phản hồi thì tự hết hạn.
+  let expiresAt = null;
+  if (data.status === 'proposed') {
+    const { 'proposal.expire_days': expireDays } = await businessRuleService.getPlanningParams();
+    expiresAt = new Date(Date.now() + expireDays * 86400000);
+  }
+  const item = await PlanningItem.create({
+    owner: ownerId,
+    createdBy: ownerId,
+    goal: goalRef,
+    expiresAt,
+    ...data,
+  });
+
   return withStageStatus(item);
 }
 
@@ -168,16 +228,39 @@ async function confirm(id, requester) {
       for (const s of doneFromOld) {
         const key = `${String(s.concept)}:${new Date(s.startAt).getTime()}:done`;
         if (!existingKeys.has(key)) {
-          item.sessions.push(s.toObject ? s.toObject() : s);
+          // Drop the old plan's own `seq` — it was only ever unique within that plan, so keeping it
+          // could collide with a `seq` this (new) plan already assigned one of its own sessions.
+          // assignMissingSeq below appends it after this plan's own max, which is all that matters:
+          // a `done` session is always 'completed' in stageStatusMap() regardless of position.
+          const carried = s.toObject ? s.toObject() : { ...s };
+          carried.seq = null;
+          item.sessions.push(carried);
         }
       }
+      assignMissingSeq(item.sessions);
     }
   }
   item.status = 'active';
+  item.expiresAt = null;
   item.updatedBy = requester.id;
   await item.save();
   if (item.replaces)
     await PlanningItem.updateOne({ _id: item.replaces, owner: item.owner }, { status: 'superseded' });
+
+  return withStageStatus(item);
+}
+
+// WP-12 (BR-N05.2): từ chối đề xuất — KHÔNG gọi lại AI; chỉ ghi lý do. Gợi ý điều chỉnh cụ thể
+// theo lý do (hạ quỹ dự kiến khi too_heavy, v.v.) để riêng cho tầng gọi (controller/FE) quyết định
+// có tạo lại ngay hay không — service chỉ chịu trách nhiệm đổi trạng thái đúng.
+async function reject(id, requester, { reason, note } = {}) {
+  const item = await getOwned(id, requester);
+  if (item.status !== 'proposed') throw ApiError.conflict('Plan is not awaiting confirmation');
+  item.status = 'rejected';
+  item.rejectReason = reason || 'other';
+  item.rejectNote = note ?? null;
+  item.updatedBy = requester.id;
+  await item.save();
   return withStageStatus(item);
 }
 
@@ -342,6 +425,7 @@ async function addSession(id, requester, data) {
   const item = await getActive(id, requester);
   assertNoOverlap(item, data);
   item.sessions.push(data);
+  assignMissingSeq(item.sessions);
   item.updatedBy = requester.id;
   await item.save();
   return withStageStatus(item);
@@ -519,14 +603,49 @@ async function checkGoalOverlap(ownerId, candidate, excludeId) {
   };
 }
 
+// WP-06 (đặc tả v2.2 §2.1): `concept` (cũ) và `subjectId`+`scopeKnowledgeIds[]` (mới) đồng bộ
+// 2 chiều ngay tại service layer — mọi nơi khác trong codebase vẫn đọc `goal.concept` y nguyên,
+// không cần sửa theo (ai-assist.generateStudyPlan, adaptive, plan-template.apply...).
+function syncGoalScopeFields(target) {
+  if (!target.subjectId && target.concept) target.subjectId = target.concept;
+  if (!target.concept && target.subjectId) target.concept = target.subjectId;
+  if ((!target.scopeKnowledgeIds || target.scopeKnowledgeIds.length === 0) && target.subjectId) {
+    target.scopeKnowledgeIds = [target.subjectId];
+  }
+  // shortcut: wizard FE chưa có ô chọn examType (việc thêm UI để riêng) — mặc định 'other' thay vì
+  // bắt buộc, để không chặn luồng tạo/kích hoạt mục tiêu hiện có. Nâng lên bắt buộc thật khi FE
+  // có ô chọn loại kỳ thi.
+  if (!target.examType) target.examType = 'other';
+  return target;
+}
+
+const EXAM_TYPE_LABELS = { midterm: 'giữa kỳ', final: 'cuối kỳ', retake: 'thi lại', other: 'ôn thi' };
+
+// BR-N09: tên mục tiêu tự sinh; không đụng vào khi sinh viên đã sửa tay (`nameIsCustom`).
+async function applyGoalName(goal) {
+  if (goal.nameIsCustom) return goal;
+  const subjectId = goal.subjectId || goal.concept;
+  let subjectName = 'môn học';
+  if (subjectId) {
+    const subject = await Concept.findById(subjectId).select('name').lean();
+    if (subject) subjectName = subject.name;
+  }
+  const examLabel = goal.examName || EXAM_TYPE_LABELS[goal.examType] || EXAM_TYPE_LABELS.other;
+  const score = goal.targetScore != null ? goal.targetScore : '?';
+  goal.name = `Chinh phục ${score} điểm ${subjectName} — ${examLabel}`;
+  return goal;
+}
+
 async function createGoal(ownerId, data) {
   await assertOwnedDocuments(ownerId, data.documentIds);
   await assertActiveAssets(data.assetIds);
+  const doc = syncGoalScopeFields(applyDerivedStudyDays({ ...data }));
+  await applyGoalName(doc);
   return PlanningGoal.create({
     owner: ownerId,
     createdBy: ownerId,
     activatedAt: new Date(),
-    ...applyDerivedStudyDays({ ...data }),
+    ...doc,
   });
 }
 
@@ -564,6 +683,8 @@ async function updateGoal(id, requester, data) {
   await assertActiveAssets(data.assetIds);
   Object.assign(goal, data, { updatedBy: requester.id });
   applyDerivedStudyDays(goal);
+  syncGoalScopeFields(goal);
+  await applyGoalName(goal);
   await goal.save();
   return goal;
 }
@@ -592,14 +713,18 @@ async function saveDraftGoal(ownerId, data) {
   if (draft) {
     Object.assign(draft, data, { updatedBy: ownerId });
     applyDerivedStudyDays(draft);
+    syncGoalScopeFields(draft);
+    await applyGoalName(draft);
     await draft.save();
     saved = draft;
   } else {
+    const doc = syncGoalScopeFields(applyDerivedStudyDays({ ...data }));
+    await applyGoalName(doc);
     saved = await PlanningGoal.create({
       owner: ownerId,
       createdBy: ownerId,
       status: 'draft',
-      ...applyDerivedStudyDays({ ...data }),
+      ...doc,
     });
   }
   const overlapWarning = await checkGoalOverlap(ownerId, saved, saved._id);
@@ -620,6 +745,8 @@ async function activateDraftGoal(ownerId, goalId, finalData) {
   await assertActiveAssets(finalData.assetIds);
   Object.assign(goal, finalData, { updatedBy: ownerId });
   applyDerivedStudyDays(goal);
+  syncGoalScopeFields(goal);
+  await applyGoalName(goal);
   const missing = ACTIVATE_REQUIRED_FIELDS.filter((f) => goal[f] === undefined || goal[f] === null || goal[f] === '');
   if (missing.length > 0) {
     throw ApiError.badRequest(`Thiếu thông tin bắt buộc: ${missing.join(', ')}`, 'GOAL_INCOMPLETE');
@@ -676,6 +803,37 @@ async function resumeGoal(id, requester) {
   return { ...plain, replanSuggested: missedCount > 0, missedCount };
 }
 
+// WP-13 (BR-N10.4): "bản tổng kết" — điểm thực tế so với targetScore + chủ đề yếu, tái dùng
+// mastery.getProgressAnalysis() (đã có sẵn 'weak' sort theo điểm thấp nhất) thay vì viết lại.
+async function buildGoalSummary(goal) {
+  const masteryService = require('../mastery/mastery.service');
+  const analysis = await masteryService
+    .getProgressAnalysis(goal.owner, { subjectId: goal.subjectId || goal.concept }, { id: goal.owner })
+    .catch(() => null);
+  return {
+    averageScore: analysis?.averageScore ?? null,
+    weakConcepts: (analysis?.weak ?? []).map((w) => ({
+      conceptId: w.concept._id,
+      name: w.concept.name,
+      score: w.score,
+    })),
+    generatedAt: new Date(),
+  };
+}
+
+// WP-13 (BR-N10.4): dùng bởi job nền (`goal-expiry.job.js`) — mục tiêu qua `deadline` mà chưa
+// `completed` tự chuyển `expired`, Plan liên quan cũng `expired` (ngừng nhắc buổi học), có tổng kết.
+async function autoExpireGoal(goal) {
+  goal.status = 'expired';
+  goal.closedAt = new Date();
+  goal.summary = await buildGoalSummary(goal);
+  await goal.save();
+  await PlanningItem.updateMany(
+    { owner: goal.owner, goal: goal._id, status: { $in: ['active', 'paused'] } },
+    { status: 'expired' },
+  );
+}
+
 async function closeGoal(id, requester, { examResultScore, closingNote } = {}) {
   const goal = await getOwnedGoal(id, requester);
   if (!['active', 'paused', 'expired'].includes(goal.status)) {
@@ -685,6 +843,7 @@ async function closeGoal(id, requester, { examResultScore, closingNote } = {}) {
   goal.closedAt = new Date();
   if (examResultScore !== undefined) goal.examResultScore = examResultScore;
   if (closingNote !== undefined) goal.closingNote = closingNote;
+  goal.summary = await buildGoalSummary(goal);
   goal.updatedBy = requester.id;
   await goal.save();
   await setGoalPlansStatus(goal, requester, 'active', 'paused');
@@ -712,6 +871,7 @@ module.exports = {
   getOwned,
   getOwnedForResponse,
   confirm,
+  reject,
   addSession,
   updateSession,
   submitSessionQuiz,
@@ -728,6 +888,8 @@ module.exports = {
   pauseGoal,
   resumeGoal,
   closeGoal,
+  autoExpireGoal,
+  buildGoalSummary,
   archiveGoal,
   checkGoalOverlap,
 };

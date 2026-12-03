@@ -46,6 +46,12 @@ const publishSchema = z.object({
   changeLog: z.string().trim().max(500).optional(),
 });
 
+// WP-09 / BR-N12.3 "Xem như sinh viên".
+const previewSchema = z.object({
+  studyDays: z.number().int().min(1).max(180),
+  minutesPerDay: z.number().int().min(10).max(480),
+});
+
 const importSchema = z.object({
   items: z.array(z.record(z.unknown())).min(1).max(500),
 });
@@ -58,5 +64,6 @@ module.exports = {
   stepLessonParamsSchema,
   applySchema,
   publishSchema,
+  previewSchema,
   importSchema,
 };

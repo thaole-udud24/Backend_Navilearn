@@ -47,6 +47,16 @@ jest.mock('../planning/planning.service');
 jest.mock('../notification/notification.service');
 jest.mock('./adaptive.model');
 jest.mock('../planning/planning.goal.model');
+// WP-14: replan() reads reschedule.max_shift_days/undo_hours to decide auto-apply vs repath.
+// Default max_shift_days: 0 — every existing "repath" test below reschedules sessions by at least
+// a day, so this keeps their behavior (new proposed plan) unchanged; tests for the new auto-apply
+// tier override this with mockResolvedValueOnce.
+jest.mock('../business-rule/business-rule.service', () => ({
+  getPlanningParams: jest.fn().mockResolvedValue({
+    'reschedule.max_shift_days': 0,
+    'reschedule.undo_hours': 24,
+  }),
+}));
 
 describe('next best action (AP-ADP-01)', () => {
   const { buildActivity, explain } = require('./adaptive.priority');
@@ -111,7 +121,13 @@ describe('replan (AP-ADP-03)', () => {
   const service = require('./adaptive.service');
   const now = new Date('2026-11-10T00:00:00Z');
   const at = (iso) => new Date(iso);
-  const plan = (sessions, status = 'active') => ({ _id: 'p1', title: 'W1', status, sessions });
+  const plan = (sessions, status = 'active') => ({
+    _id: 'p1',
+    title: 'W1',
+    status,
+    sessions,
+    save: jest.fn().mockResolvedValue(undefined),
+  });
 
   beforeEach(() => {
     masteryService.listForOwner.mockResolvedValue({
@@ -255,6 +271,116 @@ describe('replan (AP-ADP-03)', () => {
     );
     await expect(service.checkReplan('u1', 'p1', now)).resolves.toEqual({ needed: false, missedCount: 0 });
     await expect(service.replan('u1', 'p1', now)).rejects.toMatchObject({ status: 409 });
+  });
+
+  // WP-14 (BR-N06.2): cấp `reschedule` — không thiếu quỹ, dời trong hạn mức → tự áp dụng thẳng
+  // vào plan hiện tại, không tạo plan mới, không cần xác nhận.
+  describe('auto-apply tier (BR-N06.2)', () => {
+    const businessRuleService = require('../business-rule/business-rule.service');
+
+    it('mutates the plan in place instead of creating a new proposed plan', async () => {
+      businessRuleService.getPlanningParams.mockResolvedValueOnce({
+        'reschedule.max_shift_days': 7,
+        'reschedule.undo_hours': 24,
+      });
+      const missedSession = {
+        concept: 'c1',
+        startAt: at('2026-11-09T08:00:00Z'),
+        durationMin: 30,
+        status: 'missed',
+      };
+      const p = plan([missedSession]);
+      planningService.getOwned.mockResolvedValue(p);
+      // This describe block's outer `beforeEach` never clears call history (other tests rely on
+      // accumulating it), so compare a delta instead of asserting "not called at all".
+      const createCallsBefore = planningService.create.mock.calls.length;
+
+      const result = await service.replan('u1', 'p1', now);
+
+      expect(result.tier).toBe('reschedule');
+      expect(planningService.create.mock.calls.length).toBe(createCallsBefore);
+      expect(p.status).toBe('active'); // never touched — this IS the plan, not a replacement
+      expect(p.autoApplied).toBe(true);
+      expect(p.undoUntil).toBeInstanceOf(Date);
+      expect(missedSession.status).toBe('planned'); // rescheduled, no longer "missed"
+      expect(result.plan).toBe(p);
+    });
+
+    it('falls back to repath (new proposed plan) when the shift exceeds max_shift_days', async () => {
+      businessRuleService.getPlanningParams.mockResolvedValueOnce({
+        'reschedule.max_shift_days': 0,
+        'reschedule.undo_hours': 24,
+      });
+      planningService.getOwned.mockResolvedValue(
+        plan([{ concept: 'c1', startAt: at('2026-11-09T08:00:00Z'), durationMin: 30, status: 'missed' }]),
+      );
+
+      const result = await service.replan('u1', 'p1', now);
+
+      expect(result.tier).toBe('repath');
+      expect(result.plan.status).toBe('proposed');
+      expect(planningService.create).toHaveBeenCalled();
+    });
+
+    it('falls back to repath when there is a budget shortfall, even with a tiny shift', async () => {
+      businessRuleService.getPlanningParams.mockResolvedValueOnce({
+        'reschedule.max_shift_days': 30,
+        'reschedule.undo_hours': 24,
+      });
+      PlanningGoal.findById.mockReturnValue({
+        lean: () => Promise.resolve({ minutesPerDay: 10, deadline: at('2026-11-11T00:00:00Z'), restDays: [] }),
+      });
+      const original = plan([
+        { concept: 'c1', startAt: at('2026-11-09T08:00:00Z'), durationMin: 90, status: 'missed' },
+      ]);
+      original.goal = '64b000000000000000000001';
+      planningService.getOwned.mockResolvedValue(original);
+
+      const result = await service.replan('u1', 'p1', now);
+
+      expect(result.tier).toBe('repath');
+      expect(result.shortfall).toBeTruthy();
+    });
+  });
+});
+
+describe('undoReschedule (WP-14 / BR-N06.3)', () => {
+  const planningService = require('../planning/planning.service');
+  const service = require('./adaptive.service');
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('restores the pre-reschedule snapshot and clears the auto-apply markers', async () => {
+    const snapshot = [{ concept: 'c1', startAt: new Date('2026-11-09T08:00:00Z'), status: 'missed' }];
+    const plan = {
+      autoApplied: true,
+      undoUntil: new Date(Date.now() + 3600000),
+      undoSnapshot: snapshot,
+      sessions: [{ concept: 'c1', startAt: new Date('2026-11-11T08:00:00Z'), status: 'planned' }],
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    planningService.getOwned.mockResolvedValue(plan);
+
+    const result = await service.undoReschedule('u1', 'p1');
+
+    expect(result.sessions).toBe(snapshot);
+    expect(result.autoApplied).toBe(false);
+    expect(result.undoUntil).toBeNull();
+    expect(plan.save).toHaveBeenCalled();
+  });
+
+  it('rejects when the plan has no auto-applied reschedule to undo', async () => {
+    planningService.getOwned.mockResolvedValue({ autoApplied: false, undoUntil: null });
+    await expect(service.undoReschedule('u1', 'p1')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('rejects with 410 once past undoUntil', async () => {
+    planningService.getOwned.mockResolvedValue({
+      autoApplied: true,
+      undoUntil: new Date(Date.now() - 1000),
+      undoSnapshot: [],
+    });
+    await expect(service.undoReschedule('u1', 'p1')).rejects.toMatchObject({ status: 410 });
   });
 });
 

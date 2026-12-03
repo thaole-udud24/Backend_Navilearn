@@ -47,6 +47,12 @@ const applyCtrl = asyncHandler(async (req, res) => {
   return created(res, plan, 'Plan proposed from template');
 });
 
+// WP-09 / BR-N12.3 "Xem như sinh viên".
+const previewCtrl = asyncHandler(async (req, res) => {
+  const result = await service.preview(req.params.id, req.body);
+  return ok(res, result);
+});
+
 const importCtrl = asyncHandler(async (req, res) => {
   const report = await service.importBulk(req.user.id, req.body.items);
   return ok(res, report, 'Import finished');
@@ -67,6 +73,7 @@ module.exports = {
   archiveCtrl,
   syncLessonCtrl,
   applyCtrl,
+  previewCtrl,
   importCtrl,
   exportCtrl,
 };

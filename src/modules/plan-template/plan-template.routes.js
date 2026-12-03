@@ -11,6 +11,7 @@ const {
   stepLessonParamsSchema,
   applySchema,
   publishSchema,
+  previewSchema,
   importSchema,
 } = require('./plan-template.validation');
 const ctrl = require('./plan-template.controller');
@@ -46,6 +47,14 @@ router.patch(
   authorize(ROLES.ADMIN),
   validate(idParamsSchema, 'params'),
   ctrl.archiveCtrl,
+);
+
+router.post(
+  '/:id/preview',
+  authorize(ROLES.ADMIN),
+  validate(idParamsSchema, 'params'),
+  validate(previewSchema),
+  ctrl.previewCtrl,
 );
 
 router.post(

@@ -17,10 +17,32 @@ const goalSchema = new mongoose.Schema(
     pauseReason: { type: String, trim: true, maxlength: 500, default: null },
     examResultScore: { type: Number, min: 0, max: 10, default: null },
     closingNote: { type: String, trim: true, maxlength: 1000, default: null },
+    // WP-13 (BR-N10.4): bản tổng kết khi mục tiêu completed/expired — điểm thực tế so với mục tiêu,
+    // chủ đề yếu (nguồn: mastery.getProgressAnalysis). Snapshot tại thời điểm đóng, không tính lại.
+    summary: {
+      averageScore: { type: Number, default: null },
+      weakConcepts: {
+        type: [{ conceptId: mongoose.Schema.Types.ObjectId, name: String, score: Number }],
+        default: undefined,
+      },
+      generatedAt: { type: Date, default: null },
+    },
     activatedAt: { type: Date, default: null },
     pausedAt: { type: Date, default: null },
     closedAt: { type: Date, default: null },
+    // Đặc tả v2.2 §2.1: `concept` giữ lại CHỈ để code cũ còn đọc được (xóa sau 2 bản phát hành);
+    // `subjectId` là field chính từ nay — service layer đồng bộ 2 field này 2 chiều
+    // (syncGoalScopeFields trong planning.service.js) nên không nơi nào khác cần đổi theo.
     concept: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept' },
+    subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Concept', default: null },
+    // Mặc định = [subjectId] (toàn bộ môn) khi chưa thu hẹp — gán ở service layer, không ở đây,
+    // vì cần biết subjectId trước đã.
+    scopeKnowledgeIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Concept' }], default: [] },
+    examType: { type: String, enum: ['midterm', 'final', 'retake', 'other'], default: null },
+    // BR-N09: tên tự sinh "Chinh phục {điểm} điểm {môn} — {kỳ thi}"; sinh viên sửa tay thì
+    // `nameIsCustom = true` và tên thôi tự cập nhật theo điểm/môn/kỳ thi.
+    name: { type: String, trim: true, maxlength: 200, default: null },
+    nameIsCustom: { type: Boolean, default: false },
     title: { type: String, trim: true, maxlength: 200 },
     deadline: { type: Date },
     importance: { type: Number, min: 1, max: 5, default: 3 },
@@ -46,6 +68,17 @@ const goalSchema = new mongoose.Schema(
     // Step 3 "Kho chung" — shared/admin AssetItem docs selected alongside the student's own
     // documentIds above. Kept as a separate field (smaller diff than a discriminated documentIds).
     assetIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'AssetItem' }], default: [] },
+    // Doc §0.4 "Tài liệu ôn thi": each attached document (either documentIds or assetIds, keyed by
+    // its id as a string) has a role telling the engine/AI what it's for. Optional per id — an id
+    // with no entry here is treated as SUPPLEMENT, same default the Admin asset catalog uses.
+    documentRoles: {
+      type: Map,
+      of: {
+        type: String,
+        enum: ['syllabus', 'textbook', 'slides', 'past_exam', 'exercises', 'supplement', 'answer_key'],
+      },
+      default: () => new Map(),
+    },
   },
   { timestamps: true },
 );
