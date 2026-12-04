@@ -104,6 +104,11 @@ const removeCtrl = asyncHandler(async (req, res) => {
   return noContent(res);
 });
 
+const removeAllCtrl = asyncHandler(async (req, res) => {
+  const result = await service.removeAllOwned(req.user.id);
+  return ok(res, result);
+});
+
 const rateCtrl = asyncHandler(async (req, res) => {
   const item = await service.rate(req.params.id, req.user.id, req.body);
   return ok(res, item, 'Rating saved');
@@ -129,6 +134,7 @@ module.exports = {
   listCtrl,
   getCtrl,
   removeCtrl,
+  removeAllCtrl,
   rateCtrl,
   reportCtrl,
 };

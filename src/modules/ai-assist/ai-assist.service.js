@@ -184,7 +184,7 @@ async function essayFeedback(ownerId, { conceptId, subjectId, questionText, answ
   const personalization = await buildPersonalizationContext(ownerId, feedbackConceptId);
   const prompt = `Give short, constructive feedback on this essay answer.\nQuestion: ${questionText}\nAnswer: ${answerText}\n${personalization}`;
   const { answer: feedback } = await ai.ask(prompt, 'essay_feedback', ownerId);
-  await AiAssistItem.create({
+  const log = await AiAssistItem.create({
     owner: ownerId,
     concept: feedbackConceptId ?? null,
     kind: 'essay_feedback',
@@ -192,7 +192,7 @@ async function essayFeedback(ownerId, { conceptId, subjectId, questionText, answ
     response: feedback,
   });
   await aiHelpService.recordHelp(ownerId, assessmentItemId, feedbackConceptId, 'essay_feedback');
-  return { feedback };
+  return { feedback, logId: log.id || log._id?.toString() };
 }
 
 // UC-AIA-02: grounded Q&A — "source" is the matched concept's own description until a document store
@@ -229,18 +229,20 @@ async function askWithSource(ownerId, { question, concept: conceptId, subjectId,
       })
       : null;
   }
+  const matchedConcept = concept;
   if (!concept && scopedSubjectId) concept = await Concept.findById(scopedSubjectId);
 
   await aiHelpService.assertActiveAttempt(ownerId, assessmentItemId, concept?.id);
   const personalization = await buildPersonalizationContext(ownerId, concept?.id);
-  const groundingText = concept
-    ? `Source material: "${concept.name}" — ${concept.description || '(no description)'}`
+  const groundingText = matchedConcept
+    ? `Source material: "${matchedConcept.name}" — ${matchedConcept.description || '(no description)'}`
     : '';
   const systemInstructions = [
     'You are Cloudy, NaviLearn\'s friendly AI learning assistant. Reply naturally in the same language as the student (Vietnamese by default).',
     'If the provided source material or document excerpts are relevant to the question, ground your answer in them and cite the excerpt numbers you used.',
-    'If the message is a greeting, small talk, or a general academic/study question not covered by the provided documents, answer warmly and helpfully using your general knowledge — do NOT add disclaimers saying the documents lacked information.',
+    'Use provided course material only when it actually answers the question. If it does not, answer from your general knowledge; do not invent a source citation or claim the answer came from course material. Answer greetings and small talk naturally.',
     'Only refuse requests that are harmful, abusive, illegal, hateful, or encourage academic dishonesty/cheating.',
+    'Format substantive answers in clean Markdown: short paragraphs, headings only when useful, and numbered steps for worked examples. Use $...$ for inline math and $$...$$ on separate lines for display math. Do not escape Markdown syntax or output HTML. Avoid repetitive greetings and closing pleasantries; answer the question directly.',
   ].join(' ');
   const prompt = `${systemInstructions}\nQuestion: ${question}\n${groundingText}\n${personalization}`;
   const chunks = assessmentItemId ? [] : await retrieveContext(ownerId, question, conceptIds).catch((error) => {
@@ -259,10 +261,13 @@ async function askWithSource(ownerId, { question, concept: conceptId, subjectId,
     return ai.ask(prompt, 'qa', ownerId);
   });
 
-  const sources = concept ? [{ concept: concept.id, label: concept.name }] : [];
-  if (includedDocs) sources.push(...chunks.map(({ type, documentId, label, ordinal }, index) =>
-    ({ type, documentId, label, ordinal, citationIndex: index + 1 })));
-  await AiAssistItem.create({
+  const sources = matchedConcept ? [{ concept: matchedConcept.id, label: matchedConcept.name }] : [];
+  if (includedDocs) {
+    const citedIndices = new Set([...answer.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1])));
+    sources.push(...chunks.flatMap(({ type, documentId, label, ordinal }, index) =>
+      citedIndices.has(index + 1) ? [{ type, documentId, label, ordinal, citationIndex: index + 1 }] : []));
+  }
+  const log = await AiAssistItem.create({
     owner: ownerId,
     concept: concept?.id ?? scopedSubjectId ?? null,
     kind: 'qa',
@@ -277,7 +282,7 @@ async function askWithSource(ownerId, { question, concept: conceptId, subjectId,
       { $addToSet: { aiHelpQuestionIds: questionId } },
     );
   }
-  return { answer, sources };
+  return { answer, sources, logId: log.id || log._id?.toString() };
 }
 
 // UC-AIA-03: explains one wrong answer from a graded attempt. Reads AssessmentItem directly (not via
@@ -597,6 +602,15 @@ async function removeOwned(id, requesterId) {
   await item.softDelete();
 }
 
+// Clear every visible interaction, including records beyond the first history page.
+async function removeAllOwned(requesterId) {
+  const result = await AiAssistItem.updateMany(
+    { owner: requesterId, deletedAt: null },
+    { $set: { deletedAt: new Date(), updatedBy: String(requesterId) } },
+  );
+  return { deletedCount: result.modifiedCount };
+}
+
 // UC-AIA-12
 async function rate(id, requesterId, { rating, comment }) {
   const item = await getOwned(id, requesterId);
@@ -676,6 +690,7 @@ module.exports = {
   list,
   getOwned,
   removeOwned,
+  removeAllOwned,
   rate,
   report,
 };

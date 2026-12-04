@@ -9,12 +9,14 @@ const {
   adminOverview,
   askWithSource,
   essayFeedback,
+  removeAllOwned,
 } = require('./ai-assist.service');
 
 jest.mock('./ai-assist.model', () => ({
   create: jest.fn().mockResolvedValue({}),
   countDocuments: jest.fn().mockResolvedValue(0),
   find: jest.fn(),
+  updateMany: jest.fn().mockResolvedValue({ modifiedCount: 0 }),
 }));
 // gradeEssay's scorePercent is a local keyword-overlap heuristic (see ai-assist.service.js); only
 // the unused feedback text comes from the real AI call, so stub it instead of hitting the network.
@@ -56,6 +58,45 @@ describe('ai-assist module', () => {
       expect(Concept.findOne).toHaveBeenCalledWith(expect.objectContaining({ _id: { $in: [subjectId, leafId] } }));
       expect(retrieveContext).toHaveBeenCalledWith('owner1', 'Khái niệm là gì?', [subjectId, leafId]);
       expect(AiAssistItem.create).toHaveBeenCalledWith(expect.objectContaining({ concept: subjectId, kind: 'qa' }));
+    });
+
+    it('uses model knowledge without claiming a course source when the course has no matching material', async () => {
+      Concept.findById.mockResolvedValue({ id: subjectId, name: 'Toán', description: 'Nội dung khác' });
+      AiAssistItem.create.mockResolvedValueOnce({ id: 'log-1' });
+      const mastery = require('../mastery/mastery.service');
+      const findRaw = jest.spyOn(mastery, 'findRaw').mockResolvedValue(null);
+      try {
+        const result = await askWithSource('owner1', { question: 'Giải thích chủ đề ngoài môn', subjectId });
+
+        const ai = require('../../integrations/ai');
+        expect(ai.ask).toHaveBeenCalledWith(expect.not.stringContaining('Source material: "Toán"'), 'qa', 'owner1');
+        expect(result).toMatchObject({ sources: [], logId: 'log-1' });
+        expect(AiAssistItem.create).toHaveBeenCalledWith(expect.objectContaining({ concept: subjectId }));
+      } finally {
+        findRaw.mockRestore();
+      }
+    });
+
+    it('clears all owned history, including entries outside the first page', async () => {
+      AiAssistItem.updateMany.mockResolvedValueOnce({ modifiedCount: 73 });
+
+      await expect(removeAllOwned('owner1')).resolves.toEqual({ deletedCount: 73 });
+      expect(AiAssistItem.updateMany).toHaveBeenCalledWith(
+        { owner: 'owner1', deletedAt: null },
+        { $set: { deletedAt: expect.any(Date), updatedBy: 'owner1' } },
+      );
+    });
+
+    it('does not show a document as a source when the model did not cite it', async () => {
+      retrieveContext.mockResolvedValueOnce([{
+        type: 'personal', documentId: '123456789012345678901237', label: 'Tài liệu', ordinal: 1, text: 'Đoạn tham khảo',
+      }]);
+      const ai = require('../../integrations/ai');
+      ai.ask.mockResolvedValueOnce({ answer: 'Câu trả lời từ kiến thức chung.' });
+
+      const result = await askWithSource('owner1', { question: 'Câu hỏi khác?' });
+
+      expect(result.sources).toEqual([]);
     });
 
     it('rejects a valid concept ID from a different course before looking it up', async () => {
