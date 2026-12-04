@@ -18,7 +18,8 @@ const historyEntrySchema = new mongoose.Schema(
       enum: ['placement', 'practice', 'chapter_test', 'mock_exam', 'independent_check'],
       default: undefined,
     },
-    aiLevel: { type: Number, min: 0, max: 4, default: 0 },
+    // C1: 0 = không dùng AI; 1 = giải thích sau khi nộp; 2 = gợi ý/đáp án trước khi nộp.
+    aiLevel: { type: Number, min: 0, max: 2, default: 0 },
     at: { type: Date, default: Date.now },
   },
   { _id: false },

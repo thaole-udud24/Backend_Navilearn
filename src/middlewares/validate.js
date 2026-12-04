@@ -1,3 +1,4 @@
+require('../config/zodErrorMap');
 const ApiError = require('../utils/ApiError');
 
 /** Validates req[part] (body/query/params) against a Zod schema, replacing it with the parsed value. */

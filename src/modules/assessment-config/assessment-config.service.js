@@ -16,11 +16,11 @@ async function assertQuestionsBelongToConcept(conceptId, questionIds) {
   const uniqueQuestionIds = [...new Set(questionIds)];
   const questions = await QuestionItem.find({ _id: { $in: uniqueQuestionIds } });
   if (questions.length !== uniqueQuestionIds.length) {
-    throw ApiError.badRequest('Some questions were not found', 'QUESTION_NOT_FOUND');
+    throw ApiError.badRequest('Một số câu hỏi không tồn tại', 'QUESTION_NOT_FOUND');
   }
   if (questions.some((q) => String(q.concept) !== String(conceptId))) {
     throw ApiError.badRequest(
-      'All questions must belong to the selected concept',
+      'Tất cả câu hỏi phải thuộc đúng kiến thức đã chọn',
       'QUESTION_CONCEPT_MISMATCH',
     );
   }
@@ -28,7 +28,7 @@ async function assertQuestionsBelongToConcept(conceptId, questionIds) {
 
 async function create(ownerId, data) {
   const concept = await Concept.findById(data.concept);
-  if (!concept) throw ApiError.badRequest('Concept not found', 'CONCEPT_NOT_FOUND');
+  if (!concept) throw ApiError.badRequest('Không tìm thấy kiến thức', 'CONCEPT_NOT_FOUND');
   await assertQuestionsBelongToConcept(data.concept, data.questions);
   return AssessmentConfigItem.create({ owner: ownerId, createdBy: ownerId, ...data });
 }
@@ -61,7 +61,7 @@ async function list(query, requester) {
 
 async function getById(id) {
   const item = await AssessmentConfigItem.findById(id);
-  if (!item) throw ApiError.notFound('Assessment config not found');
+  if (!item) throw ApiError.notFound('Không tìm thấy cấu hình đề bài');
   return item;
 }
 
@@ -110,8 +110,23 @@ async function updateStatus(id, requesterId, status) {
   return item;
 }
 
+// C6: không xóa cấu hình bài kiểm tra đã có lượt làm bài — hướng dẫn "Ngừng sử dụng" thay thế.
+async function assertNotInUseByAttempt(configId) {
+  const AssessmentItem = require('../assessment/assessment.model');
+  const count = await AssessmentItem.countDocuments({ assessmentConfig: configId });
+  if (count > 0) {
+    throw new ApiError(
+      409,
+      'Cấu hình đã được sử dụng, không được phép xóa',
+      'CONFIG_IN_USE',
+      [{ message: `Đã có ${count} lượt làm bài, hãy chọn Ngừng sử dụng` }],
+    );
+  }
+}
+
 async function remove(id) {
   const item = await getById(id);
+  await assertNotInUseByAttempt(item._id);
   await item.softDelete();
 }
 
@@ -119,7 +134,7 @@ async function remove(id) {
 
 async function createRubric(ownerId, data) {
   const concept = await Concept.findById(data.concept);
-  if (!concept) throw ApiError.badRequest('Concept not found', 'CONCEPT_NOT_FOUND');
+  if (!concept) throw ApiError.badRequest('Không tìm thấy kiến thức', 'CONCEPT_NOT_FOUND');
   return Rubric.create({ owner: ownerId, createdBy: ownerId, ...data });
 }
 
@@ -139,7 +154,7 @@ async function listRubrics(query, requester) {
 
 async function getRubric(id) {
   const item = await Rubric.findById(id);
-  if (!item) throw ApiError.notFound('Rubric not found');
+  if (!item) throw ApiError.notFound('Không tìm thấy rubric');
   return item;
 }
 

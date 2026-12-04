@@ -1,6 +1,6 @@
 const { z } = require('zod');
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ');
 
 const createSchema = z.object({
   title: z.string().trim().min(1).max(150),
@@ -12,7 +12,7 @@ const createSchema = z.object({
   source: z.enum(['manual', 'ai', 'import']).optional(),
 });
 
-const updateSchema = createSchema.partial().refine((o) => Object.keys(o).length > 0, 'No fields to update');
+const updateSchema = createSchema.partial().refine((o) => Object.keys(o).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 const listQuerySchema = z.object({
   page: z.string().optional(),

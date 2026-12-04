@@ -26,7 +26,7 @@ const MAX_RESTORE_BYTES = 100 * 1024 * 1024;
 
 function encryptionKey() {
   if (!env.BACKUP_ENCRYPTION_KEY) {
-    throw new ApiError(503, 'Backup encryption key is not configured', 'BACKUP_KEY_MISSING');
+    throw new ApiError(503, 'Chưa cấu hình khóa mã hóa sao lưu, vui lòng liên hệ quản trị hệ thống', 'BACKUP_KEY_MISSING');
   }
   return Buffer.from(env.BACKUP_ENCRYPTION_KEY, 'hex');
 }
@@ -155,6 +155,11 @@ async function createBackup(actorId = null, ip = '', automatic = false) {
     await fs.unlink(filename).catch(() => {});
     throw error;
   }
+}
+
+// F5: cho phép FE hiển thị "Sẽ xóa {n} bản sao đã hết hạn." trong hộp xác nhận trước khi dọn.
+async function countExpired() {
+  return Backup.countDocuments({ expiresAt: { $lte: new Date() } });
 }
 
 async function deleteExpired(actorId = null, ip = '') {
@@ -334,5 +339,5 @@ function startBackupScheduler(logger) {
   return () => clearInterval(timer);
 }
 
-module.exports = { getPolicy, updatePolicy, listBackups, createBackup, deleteExpired, restoreBackup,
-  checkIntegrity, storage, runScheduledBackup, startBackupScheduler };
+module.exports = { getPolicy, updatePolicy, listBackups, createBackup, deleteExpired, countExpired,
+  restoreBackup, checkIntegrity, storage, runScheduledBackup, startBackupScheduler };

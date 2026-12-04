@@ -519,9 +519,19 @@ async function getHistory(id) {
   return item.history;
 }
 
+// A16: các quy tắc chuẩn trong DEFAULT_RULES tự tạo lại qua ensureDefaultRules() ở lần đọc kế
+// tiếp nếu bị xóa — xóa không có tác dụng thật, nên chặn hẳn và hướng người dùng sang "Khôi phục mặc định".
+const DEFAULT_RULE_CODES = new Set(DEFAULT_RULES.map((r) => r.ruleCode));
+
 async function remove(id, requesterId) {
   const item = await BusinessRule.findById(id);
   if (!item) throw ApiError.notFound('Business rule not found');
+  if (DEFAULT_RULE_CODES.has(item.ruleCode)) {
+    throw ApiError.conflict(
+      'Đây là quy tắc chuẩn của hệ thống, không được phép xóa. Bạn có thể khôi phục về mặc định',
+      'DEFAULT_RULE_PROTECTED',
+    );
+  }
   item.updatedBy = requesterId;
   await item.softDelete();
 }

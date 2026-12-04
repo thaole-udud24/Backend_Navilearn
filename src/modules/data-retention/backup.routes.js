@@ -18,6 +18,9 @@ router.get('/backups', validate(v.listQuery, 'query'), asyncHandler(async (req, 
 router.post('/backups', asyncHandler(async (req, res) =>
   created(res, await service.createBackup(req.user.id, req.ip)),
 ));
+router.get('/backups/expired-count', asyncHandler(async (_req, res) =>
+  ok(res, { count: await service.countExpired() }),
+));
 router.post('/backups/cleanup', asyncHandler(async (req, res) =>
   ok(res, await service.deleteExpired(req.user.id, req.ip)),
 ));

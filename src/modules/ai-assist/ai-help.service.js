@@ -2,11 +2,14 @@ const ApiError = require('../../utils/ApiError');
 const AssessmentItem = require('../assessment/assessment.model');
 const AssessmentConfigItem = require('../assessment-config/assessment-config.model');
 
-// Mức hỗ trợ do server quyết định, không nhận mức do client tự khai.
+// C1: mức hỗ trợ tính theo THỜI ĐIỂM dùng AI so với lúc nộp bài, không theo loại tính năng —
+// 0 = không dùng AI; 1 = xem giải thích sau khi nộp (chưa có tính năng nào ghi mức này qua
+// recordHelp — "giải thích sau khi nộp" đọc trực tiếp từ bài đã có kết quả, không cần gate ở đây);
+// 2 = gợi ý hoặc đáp án TRƯỚC KHI NỘP — mọi AI help khi bài còn in_progress (practice_question/qa/essay_feedback).
 const HELP_LEVEL = {
-  practice_question: 1,
+  practice_question: 2,
   qa: 2,
-  essay_feedback: 3,
+  essay_feedback: 2,
 };
 
 async function assertActiveAttempt(ownerId, assessmentItemId, conceptId) {

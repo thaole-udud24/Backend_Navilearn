@@ -42,6 +42,15 @@ async function updateStatus(id, requesterId, status) {
   item.status = status;
   item.updatedBy = requesterId;
   await item.save();
+  // F3: báo cho sinh viên khi yêu cầu hỗ trợ của họ được xử lý xong.
+  if (status === 'resolved') {
+    const { create: createNotification } = require('../notification/notification.service');
+    await createNotification(item.owner, {
+      title: 'Yêu cầu hỗ trợ đã được xử lý',
+      content: `Yêu cầu hỗ trợ "${item.title}" đã được xử lý`,
+      category: 'he_thong',
+    });
+  }
   return item;
 }
 

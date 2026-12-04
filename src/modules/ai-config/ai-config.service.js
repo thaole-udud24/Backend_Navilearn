@@ -1,58 +1,8 @@
 const ApiError = require('../../utils/ApiError');
-const { parsePagination, buildMeta } = require('../../utils/pagination');
-const AiConfigItem = require('./ai-config.model');
-const { ROLES } = require('../../shared/roles');
 const env = require('../../config/env');
 const AiServiceSettings = require('./ai-config.settings.model');
 const { FEATURE_KEYS } = require('./ai-config.features');
 const audit = require('../../shared/audit-log');
-
-async function create(ownerId, data) {
-  return AiConfigItem.create({ owner: ownerId, createdBy: ownerId, ...data });
-}
-
-async function listForOwner(ownerId, query) {
-  const { page, limit, skip } = parsePagination(query);
-  const filter = { owner: ownerId, ...(query.status ? { status: query.status } : {}) };
-  const [items, total] = await Promise.all([
-    AiConfigItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
-    AiConfigItem.countDocuments(filter),
-  ]);
-  return { items, meta: buildMeta(page, limit, total) };
-}
-
-async function listAll(query) {
-  const { page, limit, skip } = parsePagination(query);
-  const filter = query.status ? { status: query.status } : {};
-  const [items, total] = await Promise.all([
-    AiConfigItem.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
-    AiConfigItem.countDocuments(filter),
-  ]);
-  return { items, meta: buildMeta(page, limit, total) };
-}
-
-async function getOwned(id, requester) {
-  const item = await AiConfigItem.findById(id);
-  if (!item) throw ApiError.notFound('Item not found');
-  if (requester.role !== ROLES.ADMIN && String(item.owner) !== String(requester.id)) {
-    throw ApiError.forbidden('Not the owner of this item');
-  }
-  return item;
-}
-
-async function updateStatus(id, requesterId, status) {
-  const item = await AiConfigItem.findById(id);
-  if (!item) throw ApiError.notFound('Item not found');
-  item.status = status;
-  item.updatedBy = requesterId;
-  await item.save();
-  return item;
-}
-
-async function remove(id, requester) {
-  const item = await getOwned(id, requester);
-  await item.softDelete();
-}
 
 async function getCurrentConfig() {
   const saved = await AiServiceSettings.findById('current').lean();
@@ -74,7 +24,7 @@ async function getCurrentConfig() {
 
 async function setFeatureEnabled(adminId, feature, enabled, ip = '') {
   if (!FEATURE_KEYS.includes(feature) || typeof enabled !== 'boolean') {
-    throw ApiError.badRequest('Invalid AI feature or status', 'INVALID_AI_FEATURE');
+    throw ApiError.badRequest('Tính năng AI hoặc trạng thái không hợp lệ', 'INVALID_AI_FEATURE');
   }
 
   await AiServiceSettings.findByIdAndUpdate(
@@ -156,12 +106,6 @@ async function updateCurrentConfig(adminId, input, ip = '') {
 }
 
 module.exports = {
-  create,
-  listForOwner,
-  listAll,
-  getOwned,
-  updateStatus,
-  remove,
   getCurrentConfig,
   updateCurrentConfig,
   setFeatureEnabled,

@@ -1,22 +1,6 @@
 const { z } = require('zod');
 const { FEATURE_KEYS } = require('./ai-config.features');
 
-const createSchema = z.object({
-  title: z.string().min(1).max(200),
-  content: z.string().min(1).max(2000),
-});
-
-const updateStatusSchema = z.object({
-  status: z.enum(['open', 'in_progress', 'resolved']),
-});
-
-const listQuerySchema = z.object({
-  page: z.string().optional(),
-  limit: z.string().optional(),
-  status: z.enum(['open', 'in_progress', 'resolved']).optional(),
-});
-
-const idParamsSchema = z.object({ id: z.string().min(1) });
 const featureParamsSchema = z.object({ feature: z.enum(FEATURE_KEYS) }).strict();
 const toggleFeatureSchema = z.object({ enabled: z.boolean() }).strict();
 const testCurrentConfigSchema = z.object({ question: z.string().trim().min(1).max(2000) }).strict();
@@ -69,10 +53,6 @@ const updateCurrentConfigSchema = z
   );
 
 module.exports = {
-  createSchema,
-  updateStatusSchema,
-  listQuerySchema,
-  idParamsSchema,
   featureParamsSchema,
   toggleFeatureSchema,
   testCurrentConfigSchema,

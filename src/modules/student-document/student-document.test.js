@@ -1,4 +1,5 @@
 jest.mock('./student-document.model');
+jest.mock('../planning/planning.goal.model', () => ({ find: jest.fn(() => ({ select: () => ({ lean: () => [] }) })) }));
 jest.mock('../knowledge/knowledge.model');
 jest.mock('../knowledge/knowledge.service', () => ({ getDescendantIds: jest.fn() }));
 jest.mock('../student-subject/student-subject.model');

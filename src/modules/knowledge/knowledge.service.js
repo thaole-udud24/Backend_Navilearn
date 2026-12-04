@@ -83,7 +83,7 @@ async function assertNoDuplicateName(id, parentConcept, name) {
   };
   if (id) filter._id = { $ne: id };
   const dup = await Concept.findOne(filter);
-  if (dup) throw ApiError.conflict('Đã tồn tại kiến thức cùng tên trong cùng cấp', 'DUPLICATE_NAME');
+  if (dup) throw ApiError.conflict('Tên kiến thức đã tồn tại trong cùng nhánh', 'DUPLICATE_NAME');
 }
 
 async function create(ownerId, data) {
@@ -159,9 +159,7 @@ async function remove(id) {
     $or: [{ parentConcept: id }, { prerequisites: id }, { related: id }],
   });
   if (referencedBy > 0) {
-    throw ApiError.conflict(
-      'Không thể xoá: còn kiến thức khác đang tham chiếu tới mục này (quan hệ cha-con hoặc tiên quyết/liên quan)',
-    );
+    throw ApiError.conflict('Kiến thức đã được sử dụng, không được phép xóa', 'CONCEPT_IN_USE');
   }
   await item.softDelete();
 }

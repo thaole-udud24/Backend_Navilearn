@@ -1,6 +1,6 @@
 const { z } = require('zod');
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ');
 const optionalConceptId = z.preprocess(
   (value) => typeof value === 'string' ? value.trim() || undefined : value,
   objectId.optional(),
@@ -34,7 +34,7 @@ const listQuerySchema = z.object({
 const idParamsSchema = z.object({ id: z.string().min(1) });
 
 const generatePlanSchema = z.object({
-  goalId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id'),
+  goalId: z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ'),
 });
 
 const generateConceptSchema = z.object({
@@ -46,11 +46,11 @@ const generateTemplateSchema = z
     topic: z.string().min(1).max(200).optional(),
     conceptId: z
       .string()
-      .regex(/^[a-f\d]{24}$/i, 'Invalid id')
+      .regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ')
       .optional(),
     sessionCount: z.number().int().min(2).max(10).optional(),
   })
-  .refine((o) => o.topic || o.conceptId, { message: 'Provide a topic or a concept' });
+  .refine((o) => o.topic || o.conceptId, { message: 'Cần nhập chủ đề hoặc chọn khái niệm' });
 
 const askSchema = z.object({
   question: z.string().min(1).max(2000),

@@ -23,7 +23,7 @@ async function issueOtp(user, type, { enforceCooldown = true } = {}) {
     if (last && Date.now() - last.createdAt.getTime() < env.OTP_RESEND_SECONDS * 1000) {
       throw new ApiError(
         429,
-        `Vui lòng đợi ${env.OTP_RESEND_SECONDS} giây trước khi yêu cầu mã mới`,
+        `Vui lòng chờ ${env.OTP_RESEND_SECONDS} giây trước khi gửi lại`,
         'OTP_COOLDOWN',
       );
     }

@@ -62,8 +62,24 @@ async function update(id, requesterId, data) {
   return item;
 }
 
+// B6: không xóa bài học đang được một PlanTemplate step tham chiếu (lessonId) — nếu không, Admin
+// publish lại/áp dụng mẫu sẽ sync-lesson từ một LessonItem đã mất.
+async function assertNotReferencedByTemplate(lessonId) {
+  const PlanTemplateItem = require('../plan-template/plan-template.model');
+  const templates = await PlanTemplateItem.find({ 'steps.lessonId': lessonId }).select('title').lean();
+  if (templates.length > 0) {
+    throw new ApiError(
+      409,
+      'Bài học đã được sử dụng, không được phép xóa',
+      'LESSON_IN_USE',
+      templates.map((t) => ({ message: t.title })),
+    );
+  }
+}
+
 async function remove(id, requesterId) {
   const item = await getById(id);
+  await assertNotReferencedByTemplate(item._id);
   item.updatedBy = requesterId;
   await item.softDelete();
 }

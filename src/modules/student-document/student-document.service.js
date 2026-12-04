@@ -236,9 +236,28 @@ async function replaceVersion(id, requesterId, file) {
   return replaced;
 }
 
-// Soft-remove keeps the row (and file on disk) — matches asset.service.remove's convention.
+// B4 (BR-N10.5): không xóa tài liệu đang gắn vào mục tiêu active/paused của sinh viên.
+async function assertNotInUseByGoal(ownerId, documentId) {
+  const PlanningGoal = require('../planning/planning.goal.model');
+  const goals = await PlanningGoal.find({
+    owner: ownerId,
+    documentIds: documentId,
+    status: { $in: ['active', 'paused'] },
+  }).select('title').lean();
+  if (goals.length > 0) {
+    throw new ApiError(
+      409,
+      'Tài liệu đã được sử dụng, không được phép xóa',
+      'DOCUMENT_IN_USE',
+      goals.map((g) => ({ message: g.title })),
+    );
+  }
+}
+
+// B5: BE chỉ soft-remove (ẩn khỏi danh sách), không xóa file — thông báo không được nói "vĩnh viễn".
 async function remove(id, requesterId) {
   const item = await getOwned(id, requesterId);
+  await assertNotInUseByGoal(requesterId, item._id);
   item.status = 'removed';
   item.updatedBy = requesterId;
   await item.save();

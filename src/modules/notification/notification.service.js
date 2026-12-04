@@ -99,7 +99,7 @@ async function resolveAudience(audience) {
 // shared broadcastId so "Đã gửi" history (listBroadcasts) can group them back into one row.
 async function broadcastCreate(adminId, data) {
   const { ownerIds, label } = await resolveAudience(data.audience);
-  if (!ownerIds.length) throw ApiError.badRequest('Không có sinh viên phù hợp với đối tượng đã chọn', 'EMPTY_AUDIENCE');
+  if (!ownerIds.length) throw ApiError.badRequest('Không có sinh viên nào thuộc đối tượng đã chọn', 'EMPTY_AUDIENCE');
   const broadcastId = new mongoose.Types.ObjectId();
   const docs = ownerIds.map((ownerId) => ({
     owner: ownerId,

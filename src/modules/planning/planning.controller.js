@@ -36,7 +36,7 @@ const getCtrl = asyncHandler(async (req, res) => {
 });
 
 const confirmCtrl = asyncHandler(async (req, res) => {
-  const item = await service.confirm(req.params.id, req.user);
+  const item = await service.confirm(req.params.id, req.user, req.body);
   return ok(res, item, 'Plan confirmed');
 });
 

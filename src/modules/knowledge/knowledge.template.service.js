@@ -57,7 +57,7 @@ async function copyStructure(adminId, rootId, { name, targetId } = {}) {
   const nodes = await loadDescendants(root._id, { activeOnly: true });
   const newName = (name || `${root.name} (bản sao)`).trim();
   if (!targetId && await Concept.findOne({ parentConcept: null, name: newName }).collation({ locale: 'vi', strength: 2 }).select('_id')) {
-    throw ApiError.conflict('Đã có môn học gốc cùng tên', 'NAME_EXISTS');
+    throw ApiError.conflict('Tên môn đã tồn tại', 'NAME_EXISTS');
   }
 
   const copy = targetId ? await getRoot(targetId) : await Concept.create({
@@ -69,7 +69,7 @@ async function copyStructure(adminId, rootId, { name, targetId } = {}) {
     createdBy: String(adminId),
   });
   if (targetId && (String(copy._id) === String(root._id) || await Concept.exists({ parentConcept: copy._id }))) {
-    throw ApiError.conflict('Hãy chọn một môn đích khác chưa có cấu trúc mẫu', 'TARGET_STRUCTURE_EXISTS');
+    throw ApiError.conflict('Môn đích đã có cấu trúc', 'TARGET_STRUCTURE_EXISTS');
   }
 
   const idMap = new Map([[String(root._id), copy._id]]);

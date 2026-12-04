@@ -12,7 +12,8 @@ const TYPE_WEIGHT = {
   mock_exam: 1.0,
   independent_check: 1.2,
 };
-const AI_LEVEL_WEIGHT = [1.0, 0.9, 0.7, 0.4, 0.1];
+// C1: aiLevel chỉ còn 0/1/2 (thời điểm dùng AI so với lúc nộp bài).
+const AI_LEVEL_WEIGHT = [1.0, 0.9, 0.7];
 const TIME_DECAY_HALF_LIFE_DAYS = 30;
 
 // WP-07 (đặc tả v2.2 BR-N07.3, trước đây là "shortcut: chưa có module ghi aiLevel" — đã sai từ khi
@@ -29,8 +30,12 @@ function evidenceWeight({ evidenceType, aiLevel, at }) {
 
 // BR-38: weighted average over the score evidence only — 'content_completed' entries carry no
 // "tỷ lệ đúng" and are excluded.
+function scoreEvidence(history) {
+  return history.filter((h) => h.reason !== 'content_completed');
+}
+
 function computeWeightedScore(history) {
-  const evidence = history.filter((h) => h.reason !== 'content_completed');
+  const evidence = scoreEvidence(history);
   if (evidence.length === 0) return 0;
   let weightedSum = 0;
   let weightTotal = 0;
@@ -64,15 +69,23 @@ function levelFor(score, attemptsCount, thresholds) {
 const DECAY_DAYS = 14;
 const DECAY_SCORE_FLOOR = 60;
 
-// BR-39: transition Learning State for the attempt that was just graded. `evidenceCount` is used as
-// the proxy for "ít nhất 2 bằng chứng" (attemptsCount after this attempt is applied by the caller).
-// `aiLevel` defaults to 0 (see evidenceWeight) for callers that don't pass it (placement, legacy data); normal attempts pass the real value from assessment.service.js.
+// BR-39/C2: transition Learning State for the attempt that was just graded. `evidenceCount` is the
+// proxy for "ít nhất 2 bằng chứng" — only history entries with aiHelpLevel ≤ 1 (không dùng AI, hoặc
+// chỉ xem giải thích sau khi nộp) count as real evidence of independent understanding; entries at
+// level 2 (gợi ý/đáp án trước khi nộp) are excluded by the caller before this is reached.
 function nextLearningStateForAttempt(currentState, { score, evidenceCount, independentCheck, aiLevel = 0 }) {
   let state = currentState === 'DECAY_RISK' ? 'PRACTICING' : currentState; // "ôn lại" thoát DECAY_RISK
   if (state === 'LEARNING') state = 'PRACTICING'; // làm bài luyện tập đầu tiên
   if (state === 'PRACTICING' && score >= 70 && evidenceCount >= 2 && aiLevel <= 1) state = 'UNDERSTOOD';
   if (independentCheck && state === 'UNDERSTOOD' && score >= 80) state = 'APPLIED';
   return state;
+}
+
+// C2: count only evidence entries (score-bearing, not 'content_completed') whose aiHelpLevel is ≤ 1 —
+// an attempt that got a suggestion/answer before submitting (level 2) is not proof of independent
+// understanding and must not count toward "ít nhất 2 bằng chứng".
+function countIndependentEvidence(history) {
+  return scoreEvidence(history).filter((h) => (h.aiLevel ?? 0) <= 1).length;
 }
 
 // Trạng thái hiển thị: không mutate DB từ đường đọc, chỉ tính "đang có nguy cơ DECAY_RISK ngay lúc
@@ -178,7 +191,7 @@ async function upsertForAttempt(
     const level = levelFor(weightedScore, 1, thresholds);
     const learningState = nextLearningStateForAttempt('LEARNING', {
       score: weightedScore,
-      evidenceCount: 1,
+      evidenceCount: countIndependentEvidence([newEntry]),
       independentCheck,
       aiLevel,
     });
@@ -201,7 +214,7 @@ async function upsertForAttempt(
     item.level = levelFor(item.score, item.attemptsCount, thresholds);
     item.learningState = nextLearningStateForAttempt(item.learningState, {
       score: item.score,
-      evidenceCount: item.attemptsCount,
+      evidenceCount: countIndependentEvidence(item.history),
       independentCheck,
       aiLevel,
     });
