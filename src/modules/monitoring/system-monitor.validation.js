@@ -7,7 +7,7 @@ const logQuery = z.object({
   status: z.coerce.number().int().min(100).max(599).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
-}).strict().refine((value) => !value.from || !value.to || value.from <= value.to, 'Invalid date range');
+}).strict().refine((value) => !value.from || !value.to || value.from <= value.to, 'Khoảng ngày không hợp lệ');
 
 const thresholdBody = z.object({
   errorRatePercent: z.number().min(0).max(100),

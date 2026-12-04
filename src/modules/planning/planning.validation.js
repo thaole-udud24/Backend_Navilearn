@@ -1,6 +1,6 @@
 const { z } = require('zod');
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ');
 
 const DOCUMENT_ROLES = ['syllabus', 'textbook', 'slides', 'past_exam', 'exercises', 'supplement', 'answer_key'];
 // Doc §0.4 "Tài liệu ôn thi" — role per attached document, keyed by its id (documentIds or assetIds).
@@ -29,7 +29,7 @@ const updateSessionSchema = sessionSchema
     note: z.string().trim().min(1).max(1000).optional(),
     bookmarked: z.boolean().optional(),
   })
-  .refine((o) => Object.keys(o).length > 0, 'No fields to update');
+  .refine((o) => Object.keys(o).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 const createSchema = z.object({
   title: z.string().min(1).max(200),
@@ -62,13 +62,13 @@ const examFieldsShape = {
 const goalSchema = z.object({
   concept: objectId,
   title: z.string().min(1).max(200),
-  deadline: z.coerce.date().refine((d) => d > new Date(), 'Deadline must be in the future'),
+  deadline: z.coerce.date().refine((d) => d > new Date(), 'Hạn phải ở tương lai'),
   importance: z.number().int().min(1).max(5).optional(),
   targetScore: z.number().min(0).max(10).optional(),
   ...examFieldsShape,
 });
 
-const updateGoalSchema = goalSchema.partial().refine((o) => Object.keys(o).length > 0, 'No fields to update');
+const updateGoalSchema = goalSchema.partial().refine((o) => Object.keys(o).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 // Draft save: any wizard step, any subset of fields filled so far. Deadline not required yet
 // (and not restricted to the future, since a draft may be saved before the exam date is chosen).
@@ -129,13 +129,13 @@ const sessionsQuerySchema = z
     status: z.enum(['planned', 'done', 'missed', 'cancelled']).optional(),
     subjectId: objectId.optional(),
   })
-  .refine((q) => !q.from || !q.to || q.from < q.to, 'from must be before to');
+  .refine((q) => !q.from || !q.to || q.from < q.to, 'from phải trước to');
 
 // "Kế hoạch ngày": single day, or a from/to range for a lightweight calendar view.
 const dailyQuerySchema = z.object({ date: z.coerce.date().optional(), subjectId: objectId.optional() });
 const dailyRangeQuerySchema = z
   .object({ from: z.coerce.date(), to: z.coerce.date(), subjectId: objectId.optional() })
-  .refine((q) => q.from < q.to, 'from must be before to');
+  .refine((q) => q.from < q.to, 'from phải trước to');
 
 const idParamsSchema = z.object({ id: objectId });
 
@@ -157,6 +157,11 @@ const closeGoalSchema = z.object({
   closingNote: z.string().trim().max(1000).optional(),
 });
 
+// A12: khi feasibility='red', bắt acceptRisk=true để xác nhận.
+const confirmPlanSchema = z.object({
+  acceptRisk: z.boolean().optional(),
+});
+
 // WP-12 (BR-N05.2).
 const rejectPlanSchema = z.object({
   reason: z.enum(['too_heavy', 'too_little_time', 'wrong_scope', 'other']),
@@ -173,6 +178,7 @@ module.exports = {
   activateGoalSchema,
   pauseGoalSchema,
   closeGoalSchema,
+  confirmPlanSchema,
   rejectPlanSchema,
   listQuerySchema,
   sessionsQuerySchema,

@@ -1,4 +1,5 @@
 jest.mock('./asset.model');
+jest.mock('../planning/planning.goal.model', () => ({ find: jest.fn(() => ({ select: () => ({ lean: () => [] }) })) }));
 
 describe('asset validation', () => {
   const { createSchema } = require('./asset.validation');

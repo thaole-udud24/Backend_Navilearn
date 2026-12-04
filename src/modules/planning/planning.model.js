@@ -73,6 +73,8 @@ const planSchema = new mongoose.Schema(
     // WP-09/12 (BR-N03.7): đèn khả thi quỹ thời gian, tính lúc tạo đề xuất bằng fitToBudget() —
     // trước đây chỉ có ở plan-template preview(), chưa port sang Plan thật (PROP-17).
     feasibility: { type: String, enum: ['green', 'yellow', 'red', null], default: null },
+    // A12: khi đèn đỏ, sinh viên phải tick "Tôi hiểu rủi ro" trước khi xác nhận (xem confirm()).
+    acceptRisk: { type: Boolean, default: false },
     fitLog: {
       type: [{ itemSeq: Number, action: String, reason: String }],
       default: undefined,

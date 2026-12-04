@@ -5,7 +5,7 @@ const KINDS = ['placement', 'practice', 'chapter_test', 'mock_exam', 'independen
 const createSchema = z.object({
   title: z.string().min(1).max(200),
   concept: z.string().min(1),
-  questions: z.array(z.string().min(1)).min(1, 'An assessment needs at least 1 question'),
+  questions: z.array(z.string().min(1)).min(1, 'Đề bài cần ít nhất 1 câu hỏi'),
   passScore: z.number().int().min(0).max(100).optional(),
   timeLimitMinutes: z.number().int().min(0).optional(),
   kind: z.enum(KINDS).optional(),
@@ -20,7 +20,7 @@ const updateSchema = z
     timeLimitMinutes: z.number().int().min(0).optional(),
     kind: z.enum(KINDS).optional(),
   })
-  .refine((data) => Object.keys(data).length > 0, { message: 'Provide at least one field to update' });
+  .refine((data) => Object.keys(data).length > 0, { message: 'Cần ít nhất một trường để cập nhật' });
 
 const updatePolicySchema = z.object({
   retryPolicy: z
@@ -66,11 +66,11 @@ const createRubricSchema = z
     title: z.string().min(1).max(200),
     concept: z.string().min(1),
     totalPoints: z.number().min(1).max(1000).optional(),
-    criteria: z.array(criterionSchema).min(1, 'A rubric needs at least 1 criterion'),
+    criteria: z.array(criterionSchema).min(1, 'Rubric cần ít nhất 1 tiêu chí'),
     source: z.enum(['manual', 'ai', 'import']).optional(),
   })
   .refine((data) => weightsSumTo100(data.criteria), {
-    message: 'Criteria weightPct must sum to 100',
+    message: 'Tổng trọng số (weightPct) của tiêu chí phải bằng 100',
     path: ['criteria'],
   });
 
@@ -80,9 +80,9 @@ const updateRubricSchema = z
     totalPoints: z.number().min(1).max(1000).optional(),
     criteria: z.array(criterionSchema).min(1).optional(),
   })
-  .refine((data) => Object.keys(data).length > 0, { message: 'Provide at least one field to update' })
+  .refine((data) => Object.keys(data).length > 0, { message: 'Cần ít nhất một trường để cập nhật' })
   .refine((data) => !data.criteria || weightsSumTo100(data.criteria), {
-    message: 'Criteria weightPct must sum to 100',
+    message: 'Tổng trọng số (weightPct) của tiêu chí phải bằng 100',
     path: ['criteria'],
   });
 

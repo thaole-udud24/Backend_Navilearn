@@ -18,7 +18,7 @@ const listQuerySchema = z.object({
 });
 
 const idParamsSchema = z.object({
-  id: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id'),
+  id: z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ'),
 });
 
 const createUserSchema = z.object({
@@ -35,7 +35,7 @@ const updateUserSchema = z
     role: roleEnum,
   })
   .partial()
-  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
+  .refine((v) => Object.keys(v).length > 0, { message: 'Cần ít nhất một trường để cập nhật' });
 
 const lockSchema = z.object({
   reason: z.string().trim().min(1, 'Lý do khóa không được để trống').max(500),

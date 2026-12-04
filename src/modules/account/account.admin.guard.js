@@ -30,7 +30,7 @@ async function applyAccountRestriction(userId, changes, expected = {}) {
         ...usableAdmin, _id: { $ne: userId, $nin: pending }, adminRestriction: null, pendingDeletionAt: null,
       }).read('primary');
       if (!others) {
-        throw ApiError.conflict('Hệ thống phải luôn còn ít nhất một quản trị viên đang hoạt động', 'LAST_ADMIN');
+        throw ApiError.conflict('Hệ thống phải còn ít nhất một quản trị viên', 'LAST_ADMIN');
       }
     }
 

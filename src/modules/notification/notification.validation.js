@@ -27,7 +27,7 @@ const audienceSchema = z
     subjectId: z.string().optional(),
   })
   .refine((a) => a.type === 'all' || !!a.subjectId, {
-    message: 'subjectId is required when audience.type is "subject"',
+    message: 'subjectId là bắt buộc khi audience.type là "subject"',
     path: ['subjectId'],
   });
 

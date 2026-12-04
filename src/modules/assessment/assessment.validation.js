@@ -49,7 +49,7 @@ const retryWrongItemsSchema = z
     wrongItemIds: z.array(z.string().min(1)).min(1).optional(),
   })
   .refine((d) => !!d.concept || (d.wrongItemIds && d.wrongItemIds.length > 0), {
-    message: 'concept or wrongItemIds is required',
+    message: 'Cần có concept hoặc wrongItemIds',
   });
 
 const quickQuizSchema = z.object({

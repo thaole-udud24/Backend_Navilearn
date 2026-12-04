@@ -17,7 +17,7 @@ const updateStatusSchema = z.object({
   status: z.enum(['active', 'archived']),
 });
 
-const updateSchema = createSchema.partial().refine((o) => Object.keys(o).length > 0, 'No fields to update');
+const updateSchema = createSchema.partial().refine((o) => Object.keys(o).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 const listQuerySchema = z.object({
   page: z.string().optional(),

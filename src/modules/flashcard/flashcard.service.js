@@ -119,8 +119,23 @@ async function updateCardStatus(deckId, id, requesterId, status) {
   return card;
 }
 
+// C7: không xóa thẻ đã có sinh viên ôn (CardState) — hướng dẫn "Lưu trữ" thay thế để không treo CardState.
+async function assertNotInUseByCardState(cardId) {
+  const CardState = require('./card-state.model');
+  const inUse = await CardState.exists({ card: cardId });
+  if (inUse) {
+    throw new ApiError(
+      409,
+      'Thẻ đã được sử dụng, không được phép xóa',
+      'CARD_IN_USE',
+      [{ message: 'Đã có sinh viên ôn thẻ này, hãy chọn Lưu trữ' }],
+    );
+  }
+}
+
 async function removeCard(deckId, id, requesterId) {
   const card = await getCard(deckId, id);
+  await assertNotInUseByCardState(card._id);
   card.updatedBy = requesterId;
   await card.softDelete();
 }

@@ -8,7 +8,7 @@ const matrixQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
 });
 const exportQuerySchema = matrixQuerySchema;
-const userParamsSchema = z.object({ userId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid user id') });
+const userParamsSchema = z.object({ userId: z.string().regex(/^[a-f\d]{24}$/i, 'ID người dùng không hợp lệ') });
 const deniedQuerySchema = z.object({
   page: z.string().regex(/^\d+$/).optional(),
   limit: z.string().regex(/^\d+$/).optional(),

@@ -58,7 +58,7 @@ async function assertNameFree(ownerId, subjectId, parentId, name, exceptId) {
   const filter = { owner: ownerId, studentSubject: subjectId, parentNode: parentId, name, status: 'active' };
   if (exceptId) filter._id = { $ne: exceptId };
   if (await PersonalConcept.findOne(filter).collation(NAME_COLLATION).select('_id')) {
-    throw ApiError.conflict('Đã có nút cùng tên trong nhánh này', 'NODE_NAME_EXISTS');
+    throw ApiError.conflict('Tên đã tồn tại trong cùng nhánh', 'NODE_NAME_EXISTS');
   }
 }
 
@@ -72,7 +72,7 @@ async function nextOrder(ownerId, subjectId, parentId) {
 async function assertRoom(ownerId, subjectId, extra = 1) {
   const count = await PersonalConcept.countDocuments({ owner: ownerId, studentSubject: subjectId });
   if (count + extra > MAX_NODES_PER_SUBJECT) {
-    throw ApiError.conflict(`Mỗi môn học tối đa ${MAX_NODES_PER_SUBJECT} nút kiến thức`, 'NODE_LIMIT_REACHED');
+    throw ApiError.conflict('Môn này đã đạt số lượng kiến thức tối đa', 'NODE_LIMIT_REACHED');
   }
 }
 

@@ -20,6 +20,7 @@ const {
   activateGoalSchema,
   pauseGoalSchema,
   closeGoalSchema,
+  confirmPlanSchema,
   rejectPlanSchema,
 } = require('./planning.validation');
 const ctrl = require('./planning.controller');
@@ -79,7 +80,12 @@ router.get('/daily-range', validate(dailyRangeQuerySchema, 'query'), ctrl.getDai
 router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
 router.post('/', validate(createSchema), ctrl.createCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
-router.patch('/:id/confirm', validate(idParamsSchema, 'params'), ctrl.confirmCtrl);
+router.patch(
+  '/:id/confirm',
+  validate(idParamsSchema, 'params'),
+  validate(confirmPlanSchema),
+  ctrl.confirmCtrl,
+);
 router.patch(
   '/:id/reject',
   validate(idParamsSchema, 'params'),

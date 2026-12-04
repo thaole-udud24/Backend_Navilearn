@@ -67,10 +67,28 @@ async function create(requesterId, data, file) {
   });
 }
 
+// B4 (BR-N10.5): không xóa tài liệu đang gắn vào mục tiêu active/paused của sinh viên.
+async function assertNotInUseByGoal(assetId) {
+  const PlanningGoal = require('../planning/planning.goal.model');
+  const goals = await PlanningGoal.find({
+    assetIds: assetId,
+    status: { $in: ['active', 'paused'] },
+  }).select('title').lean();
+  if (goals.length > 0) {
+    throw new ApiError(
+      409,
+      'Tài liệu đã được sử dụng, không được phép xóa',
+      'DOCUMENT_IN_USE',
+      goals.map((g) => g.title),
+    );
+  }
+}
+
 // Soft-remove keeps the row (and the file on disk) — only hides it from the catalog — matching the
 // "không xoá cứng nội dung đã có người dùng" convention other content modules follow.
 async function remove(id, requesterId) {
   const item = await getById(id);
+  await assertNotInUseByGoal(item._id);
   item.status = 'removed';
   item.updatedBy = requesterId;
   await item.save();

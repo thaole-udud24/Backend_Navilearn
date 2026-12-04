@@ -369,7 +369,7 @@ async function undoReschedule(ownerId, planId) {
     throw ApiError.conflict('Kế hoạch này không có lượt tự dời lịch để hoàn tác', 'NO_AUTO_RESCHEDULE');
   }
   if (new Date() > plan.undoUntil) {
-    throw new ApiError(410, 'Đã quá hạn hoàn tác', 'UNDO_EXPIRED');
+    throw new ApiError(410, 'Đã quá thời hạn hoàn tác 24 giờ, lịch hiện tại được giữ nguyên', 'UNDO_EXPIRED');
   }
   plan.sessions = plan.undoSnapshot;
   plan.undoSnapshot = undefined;

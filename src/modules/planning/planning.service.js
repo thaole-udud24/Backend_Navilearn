@@ -209,9 +209,13 @@ async function getOwnedForResponse(id, requester) {
   return withCoverage(withStageStatus(item));
 }
 
-async function confirm(id, requester) {
+async function confirm(id, requester, { acceptRisk } = {}) {
   const item = await getOwned(id, requester);
   if (item.status !== 'proposed') throw ApiError.conflict('Plan is not awaiting confirmation');
+  if (item.feasibility === 'red' && !acceptRisk) {
+    throw new ApiError(422, 'Bạn cần xác nhận chấp nhận rủi ro để tiếp tục', 'RISK_NOT_ACCEPTED');
+  }
+  if (acceptRisk) item.acceptRisk = true;
   if (item.replaces) {
     const replaced = await PlanningItem.findOne({ _id: item.replaces, owner: item.owner });
     // `undefined` only happens in unit-test mocks that don't stub findOne; real Mongoose returns `null` when missing.
@@ -429,7 +433,7 @@ async function getDailyPlanRange(ownerId, { from, to, subjectId }, requester) {
 
 async function getActive(id, requester) {
   const item = await getOwned(id, requester);
-  if (item.status !== 'active') throw ApiError.conflict('Only an active plan can be edited');
+  if (item.status !== 'active') throw ApiError.conflict('Kế hoạch này không còn hoạt động', 'PLAN_NOT_ACTIVE');
   return item;
 }
 
@@ -538,6 +542,9 @@ async function removeSession(id, sessionId, requester) {
 
 async function remove(id, requester) {
   const item = await getOwned(id, requester);
+  if (item.status === 'active') {
+    throw ApiError.conflict('Kế hoạch đang hoạt động, không được phép xóa', 'PLAN_IN_USE');
+  }
   await item.softDelete();
 }
 
@@ -745,7 +752,10 @@ async function updateGoal(id, requester, data) {
 }
 
 async function removeGoal(id, requester) {
-  await getOwnedGoal(id, requester);
+  const goal = await getOwnedGoal(id, requester);
+  if (goal.status === 'active' || goal.status === 'paused') {
+    throw ApiError.conflict('Mục tiêu đang hoạt động, không được phép xóa. Hãy đóng hoặc lưu trữ mục tiêu', 'GOAL_IN_USE');
+  }
   // Goals saved on the old 0–100 scale still need to be deletable.
   // Validate only the deletion marker, not the unchanged goal fields.
   const result = await PlanningGoal.updateOne(
@@ -826,7 +836,7 @@ const setGoalPlansStatus = (goal, requester, from, to) =>
 async function pauseGoal(id, requester, { reason } = {}) {
   const goal = await getOwnedGoal(id, requester);
   if (goal.status !== 'active') {
-    throw ApiError.conflict('Chỉ có thể tạm dừng mục tiêu đang hoạt động', 'GOAL_NOT_ACTIVE');
+    throw ApiError.conflict('Chỉ tạm dừng được mục tiêu đang hoạt động', 'GOAL_NOT_ACTIVE');
   }
   goal.status = 'paused';
   goal.pausedAt = new Date();
@@ -841,7 +851,7 @@ async function pauseGoal(id, requester, { reason } = {}) {
 async function resumeGoal(id, requester) {
   const goal = await getOwnedGoal(id, requester);
   if (goal.status !== 'paused') {
-    throw ApiError.conflict('Chỉ có thể tiếp tục mục tiêu đang tạm dừng', 'GOAL_NOT_PAUSED');
+    throw ApiError.conflict('Chỉ tiếp tục được mục tiêu đang tạm dừng', 'GOAL_NOT_PAUSED');
   }
   goal.status = 'active';
   goal.updatedBy = requester.id;
@@ -895,7 +905,7 @@ async function autoExpireGoal(goal) {
 async function closeGoal(id, requester, { examResultScore, closingNote } = {}) {
   const goal = await getOwnedGoal(id, requester);
   if (!['active', 'paused', 'expired'].includes(goal.status)) {
-    throw ApiError.conflict('Mục tiêu không ở trạng thái có thể đóng', 'GOAL_CANNOT_CLOSE');
+    throw ApiError.conflict('Chỉ đóng được mục tiêu đang hoạt động, tạm dừng hoặc đã hết hạn', 'GOAL_CANNOT_CLOSE');
   }
   goal.status = 'completed';
   goal.closedAt = new Date();

@@ -59,7 +59,7 @@ const updateSchema = z
     difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
     points: z.number().int().min(1).max(100).optional(),
   })
-  .refine((data) => Object.keys(data).length > 0, { message: 'Provide at least one field to update' });
+  .refine((data) => Object.keys(data).length > 0, { message: 'Cần ít nhất một trường để cập nhật' });
 
 const importSchema = z.object({
   items: z.array(z.record(z.unknown())).min(1).max(500),

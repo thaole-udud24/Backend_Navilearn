@@ -1,6 +1,6 @@
 const { z } = require('zod');
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ');
 
 const createDeckSchema = z.object({
   title: z.string().trim().min(1).max(150),
@@ -10,7 +10,7 @@ const createDeckSchema = z.object({
 
 const updateDeckSchema = createDeckSchema
   .partial()
-  .refine((o) => Object.keys(o).length > 0, 'No fields to update');
+  .refine((o) => Object.keys(o).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 const updateDeckStatusSchema = z.object({ status: z.enum(['active', 'archived']) });
 
@@ -29,7 +29,7 @@ const createCardSchema = z.object({
 
 const updateCardSchema = createCardSchema
   .partial()
-  .refine((o) => Object.keys(o).length > 0, 'No fields to update');
+  .refine((o) => Object.keys(o).length > 0, 'Cần ít nhất một trường để cập nhật');
 
 const updateCardStatusSchema = z.object({ status: z.enum(['active', 'archived']) });
 

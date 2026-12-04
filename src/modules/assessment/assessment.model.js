@@ -35,7 +35,8 @@ const assessmentSchema = new mongoose.Schema(
     questionsOverride: { type: [mongoose.Schema.Types.ObjectId], ref: 'QuestionItem', default: [] },
     independentCheck: { type: Boolean, default: false }, // UC-ASM-12
     // Server-recorded AI assistance used by mastery weighting and dependency-risk detection.
-    aiHelpLevel: { type: Number, min: 0, max: 4, default: 0 },
+    // C1: 0 = không dùng AI; 1 = giải thích sau khi nộp; 2 = gợi ý/đáp án trước khi nộp.
+    aiHelpLevel: { type: Number, min: 0, max: 2, default: 0 },
     aiHelpCount: { type: Number, min: 0, default: 0 },
     aiHelpQuestionIds: {
       type: [mongoose.Schema.Types.ObjectId],

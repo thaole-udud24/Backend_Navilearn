@@ -1,7 +1,7 @@
 const { z } = require('zod');
 const { DOCUMENT_ROLES } = require('./student-document.model');
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'ID không hợp lệ');
 
 // Multipart fields arrive as strings, so tags come as "a, b" (see asset.validation.js).
 const tagsField = z
