@@ -10,7 +10,7 @@ const app = require('../../app');
 const { checkPassword } = require('./account.password.policy');
 const { toCsv, escapeCell } = require('./account.csv');
 const { generateOtp, sha256, safeEqual } = require('./account.crypto');
-const { toAdminUser } = require('./account.public');
+const { toAdminUser, toPublicUser } = require('./account.public');
 const User = require('./account.auth.model');
 const Token = require('./account.token.model');
 const Session = require('./account.session.model');
@@ -66,6 +66,11 @@ describe('crypto helpers', () => {
     expect(safeEqual(sha256('a'), sha256('b'))).toBe(false);
     expect(safeEqual('abc', 'abcd')).toBe(false);
   });
+});
+
+it('restores the saved menu language with the signed-in account', () => {
+  expect(toPublicUser({ locale: 'en' }).locale).toBe('en');
+  expect(toPublicUser({}).locale).toBe('vi');
 });
 
 describe('admin DTO (BR-02)', () => {

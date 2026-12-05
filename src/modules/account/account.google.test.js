@@ -91,7 +91,7 @@ describe('Google sign-in', () => {
     const response = await login();
     expect(response.status).toBe(200);
     expect(response.body.data).toEqual({
-      user: { id: ownerId, email, fullName: linked.fullName, role: 'student', avatarUrl: null, googleLinked: true },
+      user: { id: ownerId, email, fullName: linked.fullName, role: 'student', locale: 'vi', avatarUrl: null, googleLinked: true },
       accessToken: 'navilearn-access',
       refreshToken: 'navilearn-refresh',
     });
@@ -147,14 +147,14 @@ describe('Google sign-in', () => {
   });
 
   it('links idempotently only to the current account and returns its public data', async () => {
-    const linked = user({ googleSubject: subject });
+    const linked = user({ googleSubject: subject, locale: 'en' });
     jest.spyOn(User, 'findById').mockResolvedValue(linked);
     jest.spyOn(Session, 'exists').mockResolvedValue({ _id: sessionId });
     const applyLink = jest.spyOn(User, 'findOneAndUpdate').mockResolvedValue(linked);
     const response = await link();
 
     expect(response.status).toBe(200);
-    expect(response.body.data).toEqual({ id: ownerId, email, fullName: linked.fullName, role: 'student', avatarUrl: null, googleLinked: true });
+    expect(response.body.data).toEqual({ id: ownerId, email, fullName: linked.fullName, role: 'student', locale: 'en', avatarUrl: null, googleLinked: true });
     expect(applyLink).toHaveBeenCalledWith(
       expect.objectContaining({ _id: ownerId, email, isActive: true, emailVerified: true, googleSubject: { $in: [null, subject] } }),
       { $set: { googleSubject: subject } },

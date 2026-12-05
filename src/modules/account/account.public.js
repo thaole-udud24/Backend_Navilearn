@@ -3,6 +3,7 @@ const toPublicUser = (user) => ({
   email: user.email,
   fullName: user.fullName,
   role: user.role,
+  locale: user.locale ?? 'vi',
   avatarUrl: user.avatarUrl || null,
   googleLinked: Boolean(user.googleSubject),
 });
@@ -10,7 +11,6 @@ const toPublicUser = (user) => ({
 const toProfile = (user) => ({
   ...toPublicUser(user),
   emailVerified: user.emailVerified,
-  locale: user.locale,
   timezone: user.timezone,
   learningGoal: user.learningGoal || '',
   availability: {
