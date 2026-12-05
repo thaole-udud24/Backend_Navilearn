@@ -35,6 +35,7 @@ jest.mock('../question-bank/question-bank.model');
 jest.mock('../mastery/mastery.service');
 jest.mock('../wrong-item/wrong-item.service');
 jest.mock('../business-rule/business-rule.service');
+jest.mock('../account/account.study-activity.service');
 
 describe('submit() (security/correctness)', () => {
   const AssessmentItem = require('./assessment.model');
@@ -43,6 +44,7 @@ describe('submit() (security/correctness)', () => {
   const masteryService = require('../mastery/mastery.service');
   const wrongItemService = require('../wrong-item/wrong-item.service');
   const businessRuleService = require('../business-rule/business-rule.service');
+  const { recordStudyActivity } = require('../account/account.study-activity.service');
   const { submit } = require('./assessment.service');
 
   const baseAttempt = () => ({
@@ -76,6 +78,24 @@ describe('submit() (security/correctness)', () => {
     });
   });
 
+  it('rejects a duplicate submission before writing any Mastery evidence', async () => {
+    const attempt = baseAttempt();
+    attempt.save.mockImplementationOnce(async () => {
+      expect(attempt.$where).toEqual({ status: 'in_progress' });
+      throw Object.assign(new Error('Version changed'), { name: 'VersionError' });
+    });
+    AssessmentItem.findById
+      .mockResolvedValueOnce(attempt)
+      .mockResolvedValueOnce({ ...attempt, status: 'submitted' });
+    AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'practice' });
+
+    await expect(submit('a1', 'owner1', [{ question: 'q1', selectedOptionIndex: 1 }])).rejects.toMatchObject({
+      status: 409,
+      message: 'Assessment already submitted',
+    });
+    expect(masteryService.upsertForAttempt).not.toHaveBeenCalled();
+  });
+
   it('does not double-count a question id submitted twice', async () => {
     AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'quiz' });
     // Dedup keeps the last occurrence; the second (wrong) answer for q1 wins, so totalPoints stays
@@ -87,6 +107,17 @@ describe('submit() (security/correctness)', () => {
     ]);
     expect(result.answers).toHaveLength(1);
     expect(result.score).toBe(0);
+    expect(recordStudyActivity).toHaveBeenCalledWith('owner1', result.submittedAt);
+  });
+
+  it.each([
+    { question: 'q1' },
+    { question: 'q1', selectedOptionIndex: 99 },
+    { question: 'other', selectedOptionIndex: 1 },
+  ])('does not record study activity without a valid answer (%j)', async (answer) => {
+    AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'practice' });
+    await submit('a1', 'owner1', [answer]);
+    expect(recordStudyActivity).not.toHaveBeenCalled();
   });
 
   // S12 "Mastery (đo được)": real before→after snapshot, not derived/faked on the client.

@@ -9,6 +9,7 @@ const aiAssistService = require('../ai-assist/ai-assist.service');
 const knowledgeService = require('../knowledge/knowledge.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const businessRuleService = require('../business-rule/business-rule.service');
+const { recordStudyActivity } = require('../account/account.study-activity.service');
 
 async function start(ownerId, assessmentConfigId) {
   const config = await AssessmentConfigItem.findOne({ _id: assessmentConfigId, status: 'active' });
@@ -252,7 +253,19 @@ async function submit(id, requesterId, answers) {
   attempt.scoreHistory.push({ score, reason: 'initial_grading', changedBy: requesterId });
   attempt.aiHelpRatio = aiHelpRatio;
   attempt.verificationRequired = verificationRequired;
-  await attempt.save();
+  // Only one request may finalize this attempt, including records without a version key.
+  const previousSaveFilter = attempt.$where;
+  attempt.$where = { ...previousSaveFilter, status: 'in_progress' };
+  try {
+    await attempt.save();
+  } catch (error) {
+    if (error.name !== 'VersionError' && error.name !== 'DocumentNotFoundError') throw error;
+    const latest = await getOwnedRaw(id, requesterId);
+    if (latest.status !== 'in_progress') throw ApiError.conflict('Assessment already submitted');
+    throw ApiError.conflict('Bài làm vừa được cập nhật. Hãy tải lại rồi nộp lại bài.', 'ASSESSMENT_CHANGED');
+  } finally {
+    attempt.$where = previousSaveFilter;
+  }
 
   // Sổ câu sai: record every wrong answer; a question answered correctly while retrying from the
   // notebook (questionsOverride) is considered mastered. markMastered is a no-op if the question
@@ -294,6 +307,13 @@ async function submit(id, requesterId, answers) {
   }
 
   await attempt.save();
+  const hasAnsweredQuestion = gradedAnswers.some((answer) => {
+    const question = questionById.get(String(answer.question));
+    return question.type === 'essay'
+      ? Boolean(answer.essayText?.trim())
+      : Boolean(question.options?.[answer.selectedOptionIndex]);
+  });
+  if (hasAnsweredQuestion) await recordStudyActivity(requesterId, attempt.submittedAt);
   return attempt;
 }
 

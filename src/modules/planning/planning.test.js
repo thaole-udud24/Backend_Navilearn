@@ -18,6 +18,8 @@ jest.mock('./planning.goal.model');
 jest.mock('../question-bank/question-bank.model');
 jest.mock('../asset/asset.model');
 jest.mock('../knowledge/knowledge.service');
+jest.mock('../knowledge/knowledge.personal.model');
+jest.mock('../student-subject/student-subject.model');
 // WP-06: applyGoalName() looks up the subject's name for the auto-generated goal name.
 jest.mock('../knowledge/knowledge.model');
 
@@ -223,6 +225,58 @@ describe('planning service (BR-02/35, BR-37/54)', () => {
   it('reject fails on a plan that is not proposed', async () => {
     Plan.findById.mockResolvedValue({ owner: 'u1', status: 'active' });
     await expect(service.reject('p1', { id: 'u1' }, { reason: 'other' })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('personal note context on plan details', () => {
+  const Plan = require('./planning.model');
+  const Goal = require('./planning.goal.model');
+  const Subject = require('../student-subject/student-subject.model');
+  const PersonalConcept = require('../knowledge/knowledge.personal.model');
+  const service = require('./planning.service');
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('links only an unambiguous personal node within the owner and course', async () => {
+    const sessions = ['active', 'archived', 'duplicate', 'missing'].map((concept) => ({ _id: concept, concept }));
+    Plan.findById.mockResolvedValue({ owner: 'u1', goal: 'g1', sessions });
+    Goal.findById.mockReturnValue({ select: () => ({ lean: async () => ({ owner: 'u1', subjectId: 'course' }) }) });
+    Subject.find.mockReturnValue({ select: () => ({ lean: async () => [{ _id: 'enrollment' }] }) });
+    PersonalConcept.find.mockReturnValue({
+      select: () => ({
+        lean: async () => [
+          { _id: 'node-a', sourceConcept: 'active', status: 'active' },
+          { _id: 'node-b', sourceConcept: 'archived', status: 'archived' },
+          { _id: 'node-c', sourceConcept: 'duplicate', status: 'active' },
+          { _id: 'node-d', sourceConcept: 'duplicate', status: 'active' },
+        ],
+      }),
+    });
+
+    const plan = await service.getOwnedForResponse('p1', { id: 'u1' });
+
+    expect(Subject.find).toHaveBeenCalledWith({ owner: 'u1', concept: 'course' });
+    expect(PersonalConcept.find).toHaveBeenCalledWith({
+      owner: 'u1',
+      studentSubject: { $in: ['enrollment'] },
+      sourceConcept: { $in: ['active', 'archived', 'duplicate', 'missing'] },
+    });
+    expect(plan.sessions).toMatchObject([
+      { concept: 'active', personalConceptId: 'node-a', personalConceptStatus: 'active' },
+      { concept: 'archived', personalConceptId: 'node-b', personalConceptStatus: 'archived' },
+      { concept: 'duplicate', personalConceptId: null, personalConceptStatus: null },
+      { concept: 'missing', personalConceptId: null, personalConceptStatus: null },
+    ]);
+  });
+
+  it('opens a legacy plan without resolving personal notes when no goal is linked', async () => {
+    Plan.findById.mockResolvedValue({ owner: 'u1', sessions: [{ _id: 's1', concept: 'c1' }] });
+
+    const plan = await service.getOwnedForResponse('p1', { id: 'u1' });
+
+    expect(Subject.find).not.toHaveBeenCalled();
+    expect(PersonalConcept.find).not.toHaveBeenCalled();
+    expect(plan.sessions[0]).toMatchObject({ personalConceptId: null, personalConceptStatus: null });
   });
 });
 

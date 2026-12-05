@@ -1,5 +1,6 @@
 jest.mock('./card-state.model');
 jest.mock('./flashcard.model');
+jest.mock('../account/account.study-activity.service');
 // WP-04: leech threshold now comes from business-rule (DB-backed) instead of a hardcoded constant —
 // stub it so this unit test never touches a real Mongoose model/DB connection.
 jest.mock('../business-rule/business-rule.service', () => ({
@@ -21,6 +22,7 @@ describe('card-state validation', () => {
 describe('card-state service', () => {
   const CardState = require('./card-state.model');
   const { FlashcardItem, FlashcardDeckItem } = require('./flashcard.model');
+  const { recordStudyActivity } = require('../account/account.study-activity.service');
   const service = require('./card-state.service');
   const ownerId = 'owner1';
   const cardId = 'card1';
@@ -72,6 +74,7 @@ describe('card-state service', () => {
     expect(result.intervalDays).toBe(6);
     expect(result.status).toBe('review');
     expect(result.dueAt.getTime()).toBeGreaterThan(Date.now());
+    expect(recordStudyActivity).toHaveBeenCalledWith(ownerId, result.lastReviewedAt);
   });
 
   it('an "again" review resets the interval and increments lapses', async () => {

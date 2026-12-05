@@ -7,22 +7,31 @@ describe('recordWrong (upsert on owner+question)', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('creates a new row on the first miss', async () => {
-    WrongItem.findOne.mockResolvedValueOnce(null);
-    WrongItem.create.mockResolvedValueOnce({ wrongCount: 1, status: 'open' });
+    WrongItem.findOneAndUpdate.mockResolvedValueOnce({ wrongCount: 1, status: 'open' });
     const item = await recordWrong('owner1', 'q1', 'concept1');
-    expect(WrongItem.create).toHaveBeenCalledWith(
-      expect.objectContaining({ owner: 'owner1', question: 'q1', concept: 'concept1', wrongCount: 1, status: 'open' }),
+    expect(WrongItem.findOneAndUpdate).toHaveBeenCalledWith(
+      { owner: 'owner1', question: 'q1' },
+      expect.objectContaining({
+        $inc: { wrongCount: 1 },
+        $set: { status: 'open', updatedBy: 'owner1' },
+        $setOnInsert: { concept: 'concept1', createdBy: 'owner1' },
+      }),
+      expect.objectContaining({ upsert: true, new: true }),
     );
     expect(item.wrongCount).toBe(1);
   });
 
-  it('increments wrongCount and re-opens a mastered row on a repeat miss', async () => {
-    const save = jest.fn().mockResolvedValue(undefined);
-    WrongItem.findOne.mockResolvedValueOnce({ wrongCount: 2, status: 'mastered', save });
+  it('increments the row created by a concurrent miss', async () => {
+    WrongItem.findOneAndUpdate
+      .mockRejectedValueOnce({ code: 11000, keyPattern: { owner: 1, question: 1 } })
+      .mockResolvedValueOnce({ wrongCount: 2, status: 'open' });
     const item = await recordWrong('owner1', 'q1', 'concept1');
-    expect(item.wrongCount).toBe(3);
-    expect(item.status).toBe('open');
-    expect(save).toHaveBeenCalled();
+    expect(item.wrongCount).toBe(2);
+    expect(WrongItem.findOneAndUpdate).toHaveBeenLastCalledWith(
+      { owner: 'owner1', question: 'q1' },
+      expect.objectContaining({ $inc: { wrongCount: 1 } }),
+      { new: true },
+    );
   });
 });
 
