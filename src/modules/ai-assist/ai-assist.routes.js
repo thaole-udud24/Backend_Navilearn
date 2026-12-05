@@ -78,6 +78,7 @@ router.post(
 );
 
 router.get('/', validate(listQuerySchema, 'query'), ctrl.listCtrl);
+router.delete('/history', authorize(ROLES.STUDENT), ctrl.removeAllCtrl);
 router.get('/:id', validate(idParamsSchema, 'params'), ctrl.getCtrl);
 router.delete('/:id', authorize(ROLES.STUDENT), validate(idParamsSchema, 'params'), ctrl.removeCtrl);
 router.post(

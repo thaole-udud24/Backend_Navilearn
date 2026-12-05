@@ -7,21 +7,24 @@ const {
 const { criterionPoints } = require('./assessment-config.service');
 
 describe('assessment-config module', () => {
+  const concept = 'a'.repeat(24);
+  const question = 'b'.repeat(24);
+
   it('rejects a config with no questions', () => {
-    const result = createSchema.safeParse({ title: 'Quiz 1', concept: 'c1', questions: [] });
+    const result = createSchema.safeParse({ title: 'Quiz 1', concept, questions: [] });
     expect(result.success).toBe(false);
   });
 
   it('accepts a config with at least 1 question', () => {
-    const result = createSchema.safeParse({ title: 'Quiz 1', concept: 'c1', questions: ['q1'] });
+    const result = createSchema.safeParse({ title: 'Quiz 1', concept, questions: [question] });
     expect(result.success).toBe(true);
   });
 
   it('rejects an unknown kind (UC-ASM-08..11)', () => {
     const result = createSchema.safeParse({
       title: 'Quiz 1',
-      concept: 'c1',
-      questions: ['q1'],
+      concept,
+      questions: [question],
       kind: 'homework',
     });
     expect(result.success).toBe(false);
@@ -30,8 +33,8 @@ describe('assessment-config module', () => {
   it('accepts a recognized kind', () => {
     const result = createSchema.safeParse({
       title: 'Quiz 1',
-      concept: 'c1',
-      questions: ['q1'],
+      concept,
+      questions: [question],
       kind: 'mock_exam',
     });
     expect(result.success).toBe(true);
@@ -42,7 +45,7 @@ describe('assessment-config module', () => {
   });
 
   it('rejects a rubric with no criteria (UC-ACF-08)', () => {
-    expect(createRubricSchema.safeParse({ title: 'Essay rubric', concept: 'c1', criteria: [] }).success).toBe(
+    expect(createRubricSchema.safeParse({ title: 'Essay rubric', concept, criteria: [] }).success).toBe(
       false,
     );
   });
@@ -50,7 +53,7 @@ describe('assessment-config module', () => {
   it('accepts a rubric with at least 1 criterion whose weightPct sums to 100', () => {
     const result = createRubricSchema.safeParse({
       title: 'Essay rubric',
-      concept: 'c1',
+      concept,
       criteria: [{ name: 'Clarity', weightPct: 100 }],
     });
     expect(result.success).toBe(true);
@@ -59,7 +62,7 @@ describe('assessment-config module', () => {
   it('rejects a rubric whose criteria weightPct do not sum to 100 (B5)', () => {
     const result = createRubricSchema.safeParse({
       title: 'Essay rubric',
-      concept: 'c1',
+      concept,
       criteria: [
         { name: 'Clarity', weightPct: 30 },
         { name: 'Accuracy', weightPct: 50 },
@@ -71,7 +74,7 @@ describe('assessment-config module', () => {
   it('accepts a rubric whose multiple criteria weightPct sum to exactly 100', () => {
     const result = createRubricSchema.safeParse({
       title: 'Essay rubric',
-      concept: 'c1',
+      concept,
       criteria: [
         { name: 'Clarity', weightPct: 30 },
         { name: 'Accuracy', weightPct: 70 },
@@ -98,6 +101,11 @@ describe('assessment-config module', () => {
     const rubric = { totalPoints: 100 };
     expect(criterionPoints(rubric, { weightPct: 30 })).toBe(30);
     expect(criterionPoints({ totalPoints: 10 }, { weightPct: 25 })).toBe(2.5);
+  });
+
+  it('rejects input that is not a concept or question ObjectId', () => {
+    expect(createSchema.safeParse({ title: 'Quiz', concept, questions: ['s'] }).success).toBe(false);
+    expect(createRubricSchema.safeParse({ title: 'Rubric', concept: 's', criteria: [{ name: 'Clarity', weightPct: 100 }] }).success).toBe(false);
   });
 });
 

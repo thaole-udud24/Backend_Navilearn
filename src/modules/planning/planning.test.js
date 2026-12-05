@@ -29,6 +29,7 @@ jest.mock('../knowledge/knowledge.model');
   const real = jest.requireActual('./planning.goal.model');
   PlanningGoalModel.dateOnly.mockImplementation(real.dateOnly);
   PlanningGoalModel.deriveStudyDays.mockImplementation(real.deriveStudyDays);
+  PlanningGoalModel.distinct.mockResolvedValue([]);
 }
 
 // WP-06: applyGoalName()'s subject-name lookup — default to "not found" (name generation falls
