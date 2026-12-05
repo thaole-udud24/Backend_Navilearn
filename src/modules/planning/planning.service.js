@@ -165,11 +165,17 @@ async function withCoverage(plain) {
   return plain;
 }
 
+async function excludeDeletedGoalPlans(ownerId) {
+  const deletedGoalIds = await PlanningGoal.distinct('_id', { owner: ownerId, deletedAt: { $ne: null } });
+  return deletedGoalIds.length ? { goal: { $nin: deletedGoalIds } } : {};
+}
+
 async function listForOwner(ownerId, query, requester) {
   const { page, limit, skip } = parsePagination(query);
   const subjectIds = await resolveSubjectConceptIds(query.subjectId, requester);
   const filter = {
     owner: ownerId,
+    ...await excludeDeletedGoalPlans(ownerId),
     ...(query.status ? { status: query.status } : {}),
   };
   if (query.concept && subjectIds) {
@@ -304,7 +310,7 @@ async function listSessions(ownerId, { from, to, status, subjectId }, now = new 
   const subjectIds = await resolveSubjectConceptIds(subjectId, requester);
   const allowedSet = subjectIds ? new Set(subjectIds.map(String)) : null;
   // `paused` plans (paused/closed goal) stay in the calendar and history; they are never auto-missed.
-  const plans = await PlanningItem.find({ owner: ownerId, status: { $in: ['active', 'paused'] } });
+  const plans = await PlanningItem.find({ owner: ownerId, status: { $in: ['active', 'paused'] }, ...await excludeDeletedGoalPlans(ownerId) });
   await syncMissedSessions(plans, now);
   return plans
     .flatMap((p) =>
@@ -387,7 +393,7 @@ async function getDailyPlan(ownerId, { date, subjectId } = {}, requester) {
   const { start, end } = dayRange(date ? new Date(date) : new Date());
   const subjectIds = await resolveSubjectConceptIds(subjectId, requester);
   const allowedSet = subjectIds ? new Set(subjectIds.map(String)) : null;
-  const plans = await PlanningItem.find({ owner: ownerId, status: 'active' });
+  const plans = await PlanningItem.find({ owner: ownerId, status: 'active', ...await excludeDeletedGoalPlans(ownerId) });
   await syncMissedSessions(plans);
   const tasks = plans
     .flatMap((p) =>
@@ -414,7 +420,7 @@ async function getDailyPlanRange(ownerId, { from, to, subjectId }, requester) {
   const { end } = dayRange(new Date(to));
   const subjectIds = await resolveSubjectConceptIds(subjectId, requester);
   const allowedSet = subjectIds ? new Set(subjectIds.map(String)) : null;
-  const plans = await PlanningItem.find({ owner: ownerId, status: 'active' });
+  const plans = await PlanningItem.find({ owner: ownerId, status: 'active', ...await excludeDeletedGoalPlans(ownerId) });
   await syncMissedSessions(plans);
   const byDate = new Map();
   for (const p of plans) {
@@ -913,7 +919,8 @@ async function closeGoal(id, requester, { examResultScore, closingNote } = {}) {
   if (closingNote !== undefined) goal.closingNote = closingNote;
   goal.summary = await buildGoalSummary(goal);
   goal.updatedBy = requester.id;
-  await goal.save();
+  // Legacy target scores are unrelated to recording the result and closing the goal.
+  await goal.save({ validateModifiedOnly: true });
   await setGoalPlansStatus(goal, requester, 'active', 'paused');
   return goal;
 }

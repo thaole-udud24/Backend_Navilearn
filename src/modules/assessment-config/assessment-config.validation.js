@@ -1,11 +1,12 @@
 const { z } = require('zod');
 
 const KINDS = ['placement', 'practice', 'chapter_test', 'mock_exam', 'independent_check'];
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Mã không hợp lệ, vui lòng chọn từ danh sách');
 
 const createSchema = z.object({
-  title: z.string().min(1).max(200),
-  concept: z.string().min(1),
-  questions: z.array(z.string().min(1)).min(1, 'Đề bài cần ít nhất 1 câu hỏi'),
+  title: z.string().trim().min(1, 'Nhập tên đề bài').max(200),
+  concept: objectId,
+  questions: z.array(objectId).min(1, 'Đề bài cần ít nhất 1 câu hỏi'),
   passScore: z.number().int().min(0).max(100).optional(),
   timeLimitMinutes: z.number().int().min(0).optional(),
   kind: z.enum(KINDS).optional(),
@@ -14,8 +15,8 @@ const createSchema = z.object({
 
 const updateSchema = z
   .object({
-    title: z.string().min(1).max(200).optional(),
-    questions: z.array(z.string().min(1)).min(1).optional(),
+    title: z.string().trim().min(1, 'Nhập tên đề bài').max(200).optional(),
+    questions: z.array(objectId).min(1, 'Đề bài cần ít nhất 1 câu hỏi').optional(),
     passScore: z.number().int().min(0).max(100).optional(),
     timeLimitMinutes: z.number().int().min(0).optional(),
     kind: z.enum(KINDS).optional(),
@@ -63,8 +64,8 @@ function weightsSumTo100(criteria) {
 
 const createRubricSchema = z
   .object({
-    title: z.string().min(1).max(200),
-    concept: z.string().min(1),
+    title: z.string().trim().min(1, 'Nhập tên rubric').max(200),
+    concept: objectId,
     totalPoints: z.number().min(1).max(1000).optional(),
     criteria: z.array(criterionSchema).min(1, 'Rubric cần ít nhất 1 tiêu chí'),
     source: z.enum(['manual', 'ai', 'import']).optional(),

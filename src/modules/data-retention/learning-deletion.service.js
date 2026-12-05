@@ -91,11 +91,19 @@ async function purgeSubject(db, root, { target, owner }) {
 
   if (concepts.length) {
     const affected = { concept: { $in: concepts } };
-    const goalIds = await collection(db, Goal).distinct('_id', { owner, ...affected });
+    const goals = collection(db, Goal);
+    const goalIds = await goals.distinct('_id', { owner, $or: [affected, { subjectId: { $in: concepts } }] });
     const plans = collection(db, Plan);
     await plans.deleteMany({ owner, goal: { $in: goalIds } });
+    await plans.deleteMany({
+      owner,
+      goal: null,
+      'sessions.concept': { $in: concepts },
+      sessions: { $not: { $elemMatch: { concept: { $nin: concepts } } } },
+    });
     await plans.updateMany({ owner, 'sessions.concept': { $in: concepts } }, { $pull: { sessions: affected } });
-    await Promise.all(ownedModels().filter(({ model }) => model.schema.path('concept')?.options.ref === 'Concept')
+    await goals.deleteMany({ owner, _id: { $in: goalIds } });
+    await Promise.all(ownedModels().filter(({ model }) => model !== Goal && model.schema.path('concept')?.options.ref === 'Concept')
       .map(({ model, paths }) => collection(db, model).deleteMany({
         ...affected, $or: paths.map((field) => ({ [field]: owner })),
       })));

@@ -372,10 +372,11 @@ async function startIndependentCheck(ownerId, conceptId) {
 // special-cases kind==='placement' to seed Mastery via initializeFromPlacement, so there's no
 // pass/fail concept here, only diagnostic data).
 async function startPlacementCheck(ownerId, conceptId) {
-  const pool = await QuestionItem.find({ concept: conceptId, status: 'active' }).limit(10);
-  if (pool.length === 0) throw ApiError.badRequest('No active questions for this concept yet', 'EMPTY_POOL');
+  const scope = await knowledgeService.getDescendantIds(conceptId);
+  const pool = await QuestionItem.find({ concept: { $in: scope }, status: 'active', type: { $in: ['mcq', 'true_false'] } }).limit(50);
+  if (pool.length === 0) throw ApiError.badRequest('Môn này chưa có câu hỏi trắc nghiệm. Bạn có thể chọn Bỏ qua để tạo lộ trình.', 'EMPTY_POOL');
 
-  const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, Math.min(5, pool.length));
+  const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 15);
   return startAutoAttempt(ownerId, conceptId, {
     kind: 'placement',
     title: 'Bài đầu vào (auto)',
