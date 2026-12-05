@@ -4,9 +4,11 @@ const PlanningItem = require('./planning.model');
 const PlanningGoal = require('./planning.goal.model');
 const QuestionItem = require('../question-bank/question-bank.model');
 const StudentDocumentItem = require('../student-document/student-document.model');
+const StudentSubjectItem = require('../student-subject/student-subject.model');
 const AssetItem = require('../asset/asset.model');
 const knowledgeService = require('../knowledge/knowledge.service');
 const Concept = require('../knowledge/knowledge.model');
+const PersonalConcept = require('../knowledge/knowledge.personal.model');
 const businessRuleService = require('../business-rule/business-rule.service');
 const accountMeService = require('../account/account.me.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
@@ -135,6 +137,12 @@ async function create(ownerId, { goalId, goal, ...data }) {
   return withStageStatus(item);
 }
 
+async function getPlanGoal(plan) {
+  return plan.goal
+    ? PlanningGoal.findById(plan.goal).select('owner concept subjectId').lean()
+    : null;
+}
+
 // Real curriculum-coverage %: distinct real leaf Concepts the plan's sessions carry, over the total
 // leaf Concept count of the goal's subject subtree (business doc §2/§4.9.1 "Phạm vi & giả định" —
 // `uncovered_knowledge_ids[]`). Only a session whose `concept` IS a genuine leaf of that subtree
@@ -143,11 +151,9 @@ async function create(ownerId, { goalId, goal, ...data }) {
 // so this can legitimately read 0% rather than being inflated. Returns null (not 0%) when it can't
 // be computed at all: no goal link (legacy plan), goal has no concept, or the subject has no
 // recorded knowledge tree yet — never faking a number without real data behind it.
-async function computeCoverage(plan) {
-  if (!plan.goal) return null;
-  const goal = await PlanningGoal.findById(plan.goal).select('concept').lean();
-  if (!goal?.concept) return null;
-  const leafIds = await knowledgeService.getDescendantLeafIds(goal.concept);
+async function computeCoverageForConcept(plan, concept) {
+  if (!concept) return null;
+  const leafIds = await knowledgeService.getDescendantLeafIds(concept);
   if (!leafIds.length) return null;
   const leafSet = new Set(leafIds.map(String));
   const coveredLeafIds = new Set(
@@ -158,6 +164,11 @@ async function computeCoverage(plan) {
     totalLeafCount: leafIds.length,
     percent: Math.round((coveredLeafIds.size / leafIds.length) * 100),
   };
+}
+
+async function computeCoverage(plan) {
+  const goal = await getPlanGoal(plan);
+  return computeCoverageForConcept(plan, goal?.concept);
 }
 
 async function withCoverage(plain) {
@@ -209,10 +220,46 @@ async function getOwned(id, requester) {
   return item;
 }
 
+async function getSessionNoteContexts(plan, goal) {
+  const courseConcept = goal?.subjectId ?? goal?.concept;
+  if (!courseConcept || String(goal.owner) !== String(plan.owner) || !plan.sessions.length) return new Map();
+
+  const subjects = await StudentSubjectItem.find({ owner: plan.owner, concept: courseConcept }).select('_id').lean();
+  if (!subjects.length) return new Map();
+
+  const nodes = await PersonalConcept.find({
+    owner: plan.owner,
+    studentSubject: { $in: subjects.map((subject) => subject._id) },
+    sourceConcept: { $in: [...new Set(plan.sessions.map((session) => String(session.concept)))] },
+  }).select('_id sourceConcept status').lean();
+
+  const nodesByConcept = new Map();
+  for (const node of nodes) {
+    const sourceId = String(node.sourceConcept);
+    nodesByConcept.set(sourceId, nodesByConcept.has(sourceId) ? null : node);
+  }
+  return nodesByConcept;
+}
+
 async function getOwnedForResponse(id, requester) {
   const item = await getOwned(id, requester);
   await syncMissedSessions(item);
-  return withCoverage(withStageStatus(item));
+  const plan = withStageStatus(item);
+  const goal = await getPlanGoal(plan);
+  const [coverage, nodesByConcept] = await Promise.all([
+    computeCoverageForConcept(plan, goal?.concept),
+    getSessionNoteContexts(plan, goal),
+  ]);
+  plan.coverage = coverage;
+  plan.sessions = plan.sessions.map((session) => {
+    const node = nodesByConcept.get(String(session.concept));
+    return {
+      ...session,
+      personalConceptId: node ? String(node._id) : null,
+      personalConceptStatus: node?.status ?? null,
+    };
+  });
+  return plan;
 }
 
 async function confirm(id, requester, { acceptRisk } = {}) {
