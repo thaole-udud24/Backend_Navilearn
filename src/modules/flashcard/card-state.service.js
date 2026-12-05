@@ -2,6 +2,7 @@ const ApiError = require('../../utils/ApiError');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const businessRuleService = require('../business-rule/business-rule.service');
 const masteryService = require('../mastery/mastery.service');
+const { recordStudyActivity } = require('../account/account.study-activity.service');
 const CardState = require('./card-state.model');
 const { FlashcardItem, FlashcardDeckItem } = require('./flashcard.model');
 
@@ -59,6 +60,7 @@ async function review(ownerId, cardId, grade) {
   state.dueAt = new Date(Date.now() + state.intervalDays * DAY_MS);
   state.updatedBy = ownerId;
   await state.save();
+  await recordStudyActivity(ownerId, state.lastReviewedAt);
   return state;
 }
 
