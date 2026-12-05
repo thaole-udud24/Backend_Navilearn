@@ -23,6 +23,7 @@ jest.mock('./ai-assist.model', () => ({
 jest.mock('../../integrations/ai', () => ({ ask: jest.fn().mockResolvedValue({ answer: 'stub feedback' }) }));
 jest.mock('../knowledge/knowledge.model');
 jest.mock('../lesson/lesson.model');
+jest.mock('../question-bank/question-bank.model', () => ({ create: jest.fn().mockResolvedValue({ _id: 'genq1' }) }));
 jest.mock('../knowledge/knowledge.service');
 jest.mock('../planning/planning.service');
 jest.mock('../../shared/subjectFilter', () => ({ resolveSubjectConceptIds: jest.fn() }));
@@ -334,6 +335,33 @@ describe('ai-assist module', () => {
       });
       const { plan } = await generateStudyPlan('u1', 'g1');
       expect(plan.sessions[0].concept).toBe('subject1');
+    });
+
+    it('calls the AI API for real luyện tập when a session has no matching published lesson (no sample data)', async () => {
+      const QuestionItem = require('../question-bank/question-bank.model');
+      ai.ask
+        .mockResolvedValueOnce({ answer: 'DAY: 1 | DURATION: 30 | NOTE: Ôn tập' }) // plan prompt
+        .mockResolvedValueOnce({ answer: 'Q: Câu hỏi 1?\nA) a\nB) b\nC) c\nD) d\nCORRECT: A' })
+        .mockResolvedValueOnce({ answer: 'Q: Câu hỏi 2?\nA) a\nB) b\nC) c\nD) d\nCORRECT: B' })
+        .mockResolvedValueOnce({ answer: 'not a valid mcq' }); // one malformed attempt is just skipped
+      const { plan } = await generateStudyPlan('u1', 'g1');
+      expect(QuestionItem.create).toHaveBeenCalledTimes(2);
+      expect(QuestionItem.create).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: 'u1', concept: 'subject1', source: 'ai', type: 'mcq' }),
+      );
+      expect(plan.sessions[0].questions).toEqual(['genq1', 'genq1']);
+    });
+
+    it('does not call the AI API for luyện tập when a published lesson already has questions', async () => {
+      const QuestionItem = require('../question-bank/question-bank.model');
+      LessonItem.find.mockResolvedValueOnce([{
+        _id: 'lesson1', concept: 'subject1', title: 'Giới hạn hàm số',
+        objectives: [], theoryContent: 'Định nghĩa.', questions: ['q1'],
+      }]);
+      ai.ask.mockResolvedValueOnce({ answer: 'DAY: 1 | DURATION: 30 | NOTE: Ôn tập' });
+      const { plan } = await generateStudyPlan('u1', 'g1');
+      expect(QuestionItem.create).not.toHaveBeenCalled();
+      expect(plan.sessions[0].questions).toEqual(['q1']);
     });
   });
 

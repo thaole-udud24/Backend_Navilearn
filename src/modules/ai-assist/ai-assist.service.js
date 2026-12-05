@@ -449,6 +449,39 @@ function parseGeneratedSessions(raw, validLeafIds) {
     });
 }
 
+const SESSION_EXERCISE_COUNT = 3;
+
+// UC-PLN-AI-01 real-exercise fix: a session with no matching published LessonItem used to ship with
+// `questions: []` — no luyện tập at all. Calls the AI API once per question (same prompt/parser as
+// generateDraft) and persists real QuestionItem docs (source: 'ai'), so every AI-built session has
+// actual exercises, not just a title and some theory text.
+async function generateSessionQuestions(ownerId, conceptId, count = SESSION_EXERCISE_COUNT) {
+  const ids = [];
+  for (let i = 0; i < count; i += 1) {
+    const concept = await Concept.findById(conceptId);
+    if (!concept) break;
+    const prompt = `Generate a medium multiple-choice question about "${concept.name}". ${MCQ_FORMAT_INSTRUCTIONS}`;
+    // eslint-disable-next-line no-await-in-loop
+    const { answer } = await askOrLogFailure(ownerId, conceptId, 'practice_question', prompt);
+    const { valid, text, options } = validateGeneratedQuestionShape(answer);
+    // eslint-disable-next-line no-await-in-loop
+    await AiAssistItem.create({ owner: ownerId, concept: conceptId, kind: 'practice_question', prompt, response: answer, valid });
+    if (!valid) continue; // skip a malformed attempt rather than fail the whole session
+    // eslint-disable-next-line no-await-in-loop
+    const question = await QuestionItem.create({
+      owner: ownerId,
+      concept: conceptId,
+      type: 'mcq',
+      text,
+      options,
+      difficulty: 'medium',
+      source: 'ai',
+    });
+    ids.push(question._id);
+  }
+  return ids;
+}
+
 // UC-PLN-AI-01: student turns a goal into a concrete proposed study plan (BR-12 personalization);
 // the student still confirms it (BR-37/BR-54) before it becomes active, same as an ADP replan.
 async function generateStudyPlan(ownerId, goalId) {
@@ -508,7 +541,8 @@ async function generateStudyPlan(ownerId, goalId) {
     }
   }
 
-  const sessions = parsed.map(({ dayOffset, durationMin, title, theoryContent, note, concept: leafConcept }, index) => {
+  const sessions = [];
+  for (const [index, { dayOffset, durationMin, title, theoryContent, note, concept: leafConcept }] of parsed.entries()) {
     const startAt = new Date();
     startAt.setDate(startAt.getDate() + dayOffset);
     startAt.setHours(19, 0, 0, 0);
@@ -516,18 +550,22 @@ async function generateStudyPlan(ownerId, goalId) {
     // subject concept, exactly as before.
     const sessionConcept = leafConcept || goal.concept;
     const lesson = lessonByConcept.get(String(sessionConcept));
-    return {
+    // No matching admin lesson (chưa có dữ liệu mẫu) -> call the AI API for real luyện tập instead
+    // of leaving the session with no exercises.
+    // eslint-disable-next-line no-await-in-loop
+    const questions = lesson?.questions?.length ? lesson.questions : await generateSessionQuestions(ownerId, sessionConcept);
+    sessions.push({
       concept: sessionConcept,
       startAt,
       durationMin,
       title: lesson?.title || title || note || `Ôn tập ${concept.name} - buổi ${index + 1}`,
       objectives: lesson?.objectives || [],
       theoryContent: lesson?.theoryContent?.trim() || theoryContent || note,
-      questions: lesson?.questions || [],
+      questions,
       lessonId: lesson?._id || null,
       note,
-    };
-  });
+    });
+  }
 
   const plan = await planningService.create(ownerId, {
     title: `Lộ trình AI: ${goal.title}`,

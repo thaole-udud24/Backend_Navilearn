@@ -21,6 +21,7 @@ const userSchema = new mongoose.Schema(
     lockedAt: { type: Date, default: null },
     emailVerified: { type: Boolean, default: false },
     emailRevision: { type: Number, default: 0 },
+    verificationReminderSentAt: { type: Date, default: null },
     adminRestriction: { type: adminRestrictionSchema },
     pendingDeletionAt: { type: Date },
 

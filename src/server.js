@@ -10,6 +10,7 @@ const { startDocumentAiJob } = require('./modules/student-document/document-ai.s
 const { startRiskSnapshotJob } = require('./modules/admin-analytics/risk-snapshot.service');
 const { startProposalLifecycleJob } = require('./modules/planning/proposal-lifecycle.job');
 const { startGoalExpiryJob } = require('./modules/planning/goal-expiry.job');
+const { startVerificationReminderJob } = require('./modules/account/account.verification-reminder.job');
 
 // Separated from app.js so tests can import app without opening a real port/DB connection.
 async function start() {
@@ -23,6 +24,7 @@ async function start() {
   const stopRiskSnapshotJob = startRiskSnapshotJob();
   const stopProposalLifecycleJob = startProposalLifecycleJob();
   const stopGoalExpiryJob = startGoalExpiryJob();
+  const stopVerificationReminderJob = startVerificationReminderJob();
 
   const shutdown = (signal) => () => {
     logger.info(`${signal} received, shutting down`);
@@ -34,6 +36,7 @@ async function start() {
     stopRiskSnapshotJob();
     stopProposalLifecycleJob();
     stopGoalExpiryJob();
+    stopVerificationReminderJob();
     server.close(() => process.exit(0));
   };
   process.on('SIGINT', shutdown('SIGINT'));
