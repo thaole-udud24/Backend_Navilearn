@@ -30,6 +30,7 @@ describe('upsertForAttempt (BR-38: no level from a single attempt)', () => {
   const { upsertForAttempt } = require('./mastery.service');
 
   beforeEach(() => {
+    jest.resetAllMocks();
     businessRuleService.getThresholds.mockResolvedValue({
       'mastery.developing': 40,
       'mastery.proficient': 70,
@@ -39,7 +40,7 @@ describe('upsertForAttempt (BR-38: no level from a single attempt)', () => {
 
   it('keeps level at novice on the 1st and 2nd attempt even with a high score', async () => {
     MasteryItem.findOne.mockResolvedValueOnce(null);
-    MasteryItem.mockImplementation((doc) => ({ ...doc, save: jest.fn().mockResolvedValue(undefined) }));
+    MasteryItem.create.mockImplementationOnce(async (doc) => ({ ...doc, __v: 0 }));
     const r1 = await upsertForAttempt('owner1', 'c1', 95);
     expect(r1.level).toBe('novice');
 
@@ -54,6 +55,7 @@ describe('upsertForAttempt (BR-38: no level from a single attempt)', () => {
 
   it('reflects the real level once the 3rd attempt is reached', async () => {
     MasteryItem.findOne.mockResolvedValueOnce({
+      __v: 0,
       score: 95,
       attemptsCount: 2,
       correctCount: 2,
@@ -63,6 +65,52 @@ describe('upsertForAttempt (BR-38: no level from a single attempt)', () => {
     const r3 = await upsertForAttempt('owner1', 'c1', 95);
     expect(r3.attemptsCount).toBe(3);
     expect(r3.level).toBe('mastered');
+  });
+
+  it('merges an attempt into the record another submission just created', async () => {
+    const saved = {
+      __v: 0,
+      level: 'novice',
+      learningState: 'PRACTICING',
+      attemptsCount: 1,
+      correctCount: 1,
+      history: [{ score: 100, evidenceType: 'practice', at: new Date() }],
+      save: jest.fn(),
+    };
+    MasteryItem.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(saved);
+    MasteryItem.create.mockRejectedValueOnce({ code: 11000, keyPattern: { owner: 1, concept: 1 } });
+
+    const result = await upsertForAttempt('owner1', 'c1', 0);
+
+    expect(result.attemptsCount).toBe(2);
+    expect(result.correctCount).toBe(1);
+    expect(result.score).toBe(50);
+    expect(result.history.map((entry) => entry.score)).toEqual([100, 0]);
+    expect(saved.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('recalculates from the latest history after a concurrent update', async () => {
+    const evidence = { score: 100, evidenceType: 'practice', at: new Date() };
+    const stale = {
+      __v: 0,
+      level: 'novice',
+      learningState: 'PRACTICING',
+      attemptsCount: 1,
+      correctCount: 1,
+      history: [evidence],
+      save: jest.fn().mockRejectedValue({ name: 'VersionError' }),
+    };
+    const latest = { ...stale, __v: 1, attemptsCount: 2, correctCount: 2, history: [evidence, evidence], save: jest.fn() };
+    MasteryItem.findOne.mockResolvedValueOnce(stale).mockResolvedValueOnce(latest);
+
+    const result = await upsertForAttempt('owner1', 'c1', 100);
+
+    expect(result.attemptsCount).toBe(3);
+    expect(result.correctCount).toBe(3);
+    expect(result.score).toBe(100);
+    expect(result.level).toBe('mastered');
+    expect(result.history).toHaveLength(3);
+    expect(latest.save).toHaveBeenCalledTimes(1);
   });
 });
 

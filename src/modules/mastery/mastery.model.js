@@ -55,7 +55,7 @@ const masterySchema = new mongoose.Schema(
     completedContent: { type: [completedContentSchema], default: [] }, // UC-MST-07
     history: { type: [historyEntrySchema], default: [] }, // UC-MST-05, UC-AP-MST-04
   },
-  { timestamps: true },
+  { timestamps: true, optimisticConcurrency: true },
 );
 
 masterySchema.plugin(softDeletePlugin);
