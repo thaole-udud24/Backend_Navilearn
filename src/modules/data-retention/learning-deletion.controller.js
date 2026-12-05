@@ -3,20 +3,22 @@ const ApiError = require('../../utils/ApiError');
 const { noContent } = require('../../utils/response');
 const StudentDocument = require('../student-document/student-document.model');
 const StudentSubject = require('../student-subject/student-subject.model');
+const { getDescendantIds } = require('../knowledge/knowledge.service');
 const { deletePermanently } = require('./learning-deletion.service');
 
 // D5 (BR-N10.5): không xóa vĩnh viễn môn học cá nhân khi còn mục tiêu ôn thi active/paused trên đó.
 async function assertSubjectNotInUseByGoal(item) {
   if (!item.concept) return;
   const PlanningGoal = require('../planning/planning.goal.model');
+  const concepts = { $in: await getDescendantIds(item.concept) };
   const inUse = await PlanningGoal.exists({
     owner: item.owner,
-    concept: item.concept,
+    $or: [{ concept: concepts }, { subjectId: concepts }],
     status: { $in: ['active', 'paused'] },
   });
   if (inUse) {
     throw ApiError.conflict(
-      'Môn học đang có mục tiêu ôn thi đang hoạt động, không được phép xóa',
+      'Môn học còn mục tiêu đang hoạt động hoặc tạm dừng. Hãy đóng mục tiêu trong Lộ trình & mục tiêu trước khi xóa môn học.',
       'SUBJECT_IN_USE',
     );
   }
