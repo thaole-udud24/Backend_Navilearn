@@ -22,6 +22,7 @@ jest.mock('./ai-assist.model', () => ({
 // the unused feedback text comes from the real AI call, so stub it instead of hitting the network.
 jest.mock('../../integrations/ai', () => ({ ask: jest.fn().mockResolvedValue({ answer: 'stub feedback' }) }));
 jest.mock('../knowledge/knowledge.model');
+jest.mock('../lesson/lesson.model');
 jest.mock('../knowledge/knowledge.service');
 jest.mock('../planning/planning.service');
 jest.mock('../../shared/subjectFilter', () => ({ resolveSubjectConceptIds: jest.fn() }));
@@ -222,8 +223,8 @@ describe('ai-assist module', () => {
       const raw = 'DAY: 2 | DURATION: 45 | NOTE: Ôn lại chương 1\nDAY: 5 | DURATION: 999 | NOTE: Luyện đề';
       const sessions = parseGeneratedSessions(raw);
       expect(sessions).toEqual([
-        { dayOffset: 2, durationMin: 45, concept: null, note: 'Ôn lại chương 1' },
-        { dayOffset: 5, durationMin: 180, concept: null, note: 'Luyện đề' },
+        { dayOffset: 2, durationMin: 45, concept: null, title: '', theoryContent: '', note: 'Ôn lại chương 1' },
+        { dayOffset: 5, durationMin: 180, concept: null, title: '', theoryContent: '', note: 'Luyện đề' },
       ]);
     });
 
@@ -234,21 +235,27 @@ describe('ai-assist module', () => {
     it('ignores malformed lines but keeps well-formed ones in the same response', () => {
       const raw = 'not a session line\nDAY: 1 | DURATION: 30 | NOTE: Đọc tài liệu';
       expect(parseGeneratedSessions(raw)).toEqual([
-        { dayOffset: 1, durationMin: 30, concept: null, note: 'Đọc tài liệu' },
+        { dayOffset: 1, durationMin: 30, concept: null, title: '', theoryContent: '', note: 'Đọc tài liệu' },
       ]);
     });
 
     it('keeps a CONCEPT tag that is a real offered leaf id', () => {
       const raw = 'DAY: 1 | DURATION: 30 | CONCEPT: aaaaaaaaaaaaaaaaaaaaaaaa | NOTE: Ôn đạo hàm';
       expect(parseGeneratedSessions(raw, ['aaaaaaaaaaaaaaaaaaaaaaaa'])).toEqual([
-        { dayOffset: 1, durationMin: 30, concept: 'aaaaaaaaaaaaaaaaaaaaaaaa', note: 'Ôn đạo hàm' },
+        { dayOffset: 1, durationMin: 30, concept: 'aaaaaaaaaaaaaaaaaaaaaaaa', title: '', theoryContent: '', note: 'Ôn đạo hàm' },
       ]);
     });
 
     it('rejects a CONCEPT tag that is not in the offered leaf list, instead of trusting it blindly', () => {
       const raw = 'DAY: 1 | DURATION: 30 | CONCEPT: bbbbbbbbbbbbbbbbbbbbbbbb | NOTE: Ôn tập';
       expect(parseGeneratedSessions(raw, ['aaaaaaaaaaaaaaaaaaaaaaaa'])).toEqual([
-        { dayOffset: 1, durationMin: 30, concept: null, note: 'Ôn tập' },
+        { dayOffset: 1, durationMin: 30, concept: null, title: '', theoryContent: '', note: 'Ôn tập' },
+      ]);
+    });
+
+    it('parses stage names and learning content from the new response format', () => {
+      expect(parseGeneratedSessions('DAY: 1 | DURATION: 30 | TITLE: Giới hạn hàm số | CONTENT: Đọc định nghĩa và tính ví dụ. | NOTE: Làm bài tập')).toEqual([
+        { dayOffset: 1, durationMin: 30, concept: null, title: 'Giới hạn hàm số', theoryContent: 'Đọc định nghĩa và tính ví dụ.', note: 'Làm bài tập' },
       ]);
     });
   });
@@ -256,6 +263,7 @@ describe('ai-assist module', () => {
   describe('generateStudyPlan (UC-PLN-AI-01) — Plan↔Goal link + real leaf concept tagging', () => {
     const ai = require('../../integrations/ai');
     const Concept = require('../knowledge/knowledge.model');
+    const LessonItem = require('../lesson/lesson.model');
     const knowledgeService = require('../knowledge/knowledge.service');
     const planningService = require('../planning/planning.service');
 
@@ -269,6 +277,7 @@ describe('ai-assist module', () => {
       });
       Concept.findById.mockResolvedValue({ _id: 'subject1', name: 'Toán' });
       knowledgeService.getDescendantLeafIds.mockResolvedValue([]);
+      LessonItem.find.mockResolvedValue([]);
       planningService.create.mockImplementation(async (owner, data) => ({ owner, ...data }));
     });
 
@@ -282,6 +291,20 @@ describe('ai-assist module', () => {
       ai.ask.mockResolvedValueOnce({ answer: 'DAY: 1 | DURATION: 30 | NOTE: Ôn tập' });
       const { plan } = await generateStudyPlan('u1', 'g1');
       expect(plan.sessions[0].concept).toBe('subject1');
+      expect(plan.sessions[0]).toMatchObject({ title: 'Ôn tập', theoryContent: 'Ôn tập' });
+    });
+
+    it('uses a published lesson as the stage title and learning content', async () => {
+      LessonItem.find.mockResolvedValueOnce([{
+        _id: 'lesson1', concept: 'subject1', title: 'Giới hạn hàm số',
+        objectives: ['Hiểu giới hạn'], theoryContent: 'Định nghĩa giới hạn và ví dụ.', questions: ['q1'],
+      }]);
+      ai.ask.mockResolvedValueOnce({ answer: 'DAY: 1 | DURATION: 30 | TITLE: Ôn tập | CONTENT: Nội dung AI | NOTE: Làm bài tập' });
+      const { plan } = await generateStudyPlan('u1', 'g1');
+      expect(plan.sessions[0]).toMatchObject({
+        title: 'Giới hạn hàm số', theoryContent: 'Định nghĩa giới hạn và ví dụ.',
+        objectives: ['Hiểu giới hạn'], questions: ['q1'], lessonId: 'lesson1',
+      });
     });
 
     it('tags a session with the AI-picked concept when it is a genuine descendant leaf', async () => {

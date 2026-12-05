@@ -11,6 +11,7 @@ const QuestionItem = require('../question-bank/question-bank.model');
 const assessmentConfigService = require('../assessment-config/assessment-config.service');
 const masteryService = require('../mastery/mastery.service');
 const planningService = require('../planning/planning.service');
+const LessonItem = require('../lesson/lesson.model');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { ROLES } = require('../../shared/roles');
 const { retrieveContext } = require('../student-document/document-ai.service');
@@ -423,7 +424,7 @@ async function generateTemplateDraft(ownerId, { topic, conceptId, sessionCount =
 // `CONCEPT:` is optional in the line so a plain 3-field response (no leaf list was offered, or the
 // AI ignored the extra field) still parses — see generateStudyPlan below.
 const PLAN_SESSION_LINE =
-  /^DAY:\s*(\d+)\s*\|\s*DURATION:\s*(\d+)\s*(?:\|\s*CONCEPT:\s*(\S+)\s*)?\|\s*NOTE:\s*(.+)$/i;
+  /^DAY:\s*(\d+)\s*\|\s*DURATION:\s*(\d+)\s*(?:\|\s*CONCEPT:\s*(\S+)\s*)?(?:\|\s*TITLE:\s*([^|]+)\s*)?(?:\|\s*CONTENT:\s*([^|]+)\s*)?\|\s*NOTE:\s*(.+)$/i;
 
 // `validLeafIds`, when given, is the exact set of real descendant leaf Concept ids the AI was
 // offered — a `CONCEPT:` tag is only trusted (kept, otherwise `null`) when it is one of those ids,
@@ -441,7 +442,9 @@ function parseGeneratedSessions(raw, validLeafIds) {
         dayOffset: Math.min(60, Math.max(1, Number(m[1]))),
         durationMin: Math.min(180, Math.max(15, Number(m[2]))),
         concept: tagged && (!leafSet || leafSet.has(tagged)) ? tagged : null,
-        note: m[4].trim().slice(0, 300),
+        title: m[4]?.trim().slice(0, 150) || '',
+        theoryContent: m[5]?.trim().slice(0, 8000) || '',
+        note: m[6].trim().slice(0, 300),
       };
     });
 }
@@ -477,7 +480,7 @@ async function generateStudyPlan(ownerId, goalId) {
     `Tạo lộ trình học gồm đúng ${sessionCount} buổi để đạt mục tiêu "${goal.title}" cho chủ đề "${concept.name}" trong ${daysLeft} ngày tới.\n` +
     `${personalization}${leafListLine}\n` +
     'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
-    `DAY: <số ngày kể từ hôm nay, 1-60> | DURATION: <phút, 15-120>${conceptFieldFormat} | NOTE: <hoạt động ngắn bằng tiếng Việt>`;
+    `DAY: <số ngày kể từ hôm nay, 1-60> | DURATION: <phút, 15-120>${conceptFieldFormat} | TITLE: <tên chặng cụ thể> | CONTENT: <kiến thức và hướng dẫn học cụ thể, 2-3 câu, không chứa dấu gạch đứng> | NOTE: <hoạt động ngắn bằng tiếng Việt>`;
 
   const { answer } = await askOrLogFailure(ownerId, goal.concept, 'generate_plan', prompt);
   let parsed = parseGeneratedSessions(answer, leafIds);
@@ -489,17 +492,41 @@ async function generateStudyPlan(ownerId, goalId) {
       dayOffset: Math.max(1, Math.round(((i + 1) * daysLeft) / sessionCount)),
       durationMin: 30,
       concept: null,
+      title: `Ôn tập ${concept.name} - buổi ${i + 1}`,
+      theoryContent: '',
       note: `Ôn tập ${concept.name}`,
     }));
   }
 
-  const sessions = parsed.map(({ dayOffset, durationMin, note, concept: leafConcept }) => {
+  const relevantConceptIds = [...new Set([goal.concept, ...parsed.map((s) => s.concept).filter(Boolean)].map(String))];
+  const lessons = await LessonItem.find({ status: 'published', concept: { $in: relevantConceptIds } });
+  const lessonByConcept = new Map();
+  for (const lesson of lessons) {
+    const key = String(lesson.concept);
+    if (!lessonByConcept.has(key) && (lesson.theoryContent?.trim() || lesson.questions?.length)) {
+      lessonByConcept.set(key, lesson);
+    }
+  }
+
+  const sessions = parsed.map(({ dayOffset, durationMin, title, theoryContent, note, concept: leafConcept }, index) => {
     const startAt = new Date();
     startAt.setDate(startAt.getDate() + dayOffset);
     startAt.setHours(19, 0, 0, 0);
     // Real leaf concept when the AI validly tagged one; otherwise fall back to the goal's own root
     // subject concept, exactly as before.
-    return { concept: leafConcept || goal.concept, startAt, durationMin, note };
+    const sessionConcept = leafConcept || goal.concept;
+    const lesson = lessonByConcept.get(String(sessionConcept));
+    return {
+      concept: sessionConcept,
+      startAt,
+      durationMin,
+      title: lesson?.title || title || note || `Ôn tập ${concept.name} - buổi ${index + 1}`,
+      objectives: lesson?.objectives || [],
+      theoryContent: lesson?.theoryContent?.trim() || theoryContent || note,
+      questions: lesson?.questions || [],
+      lessonId: lesson?._id || null,
+      note,
+    };
   });
 
   const plan = await planningService.create(ownerId, {
