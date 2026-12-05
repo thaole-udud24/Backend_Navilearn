@@ -76,6 +76,24 @@ describe('submit() (security/correctness)', () => {
     });
   });
 
+  it('rejects a duplicate submission before writing any Mastery evidence', async () => {
+    const attempt = baseAttempt();
+    attempt.save.mockImplementationOnce(async () => {
+      expect(attempt.$where).toEqual({ status: 'in_progress' });
+      throw Object.assign(new Error('Version changed'), { name: 'VersionError' });
+    });
+    AssessmentItem.findById
+      .mockResolvedValueOnce(attempt)
+      .mockResolvedValueOnce({ ...attempt, status: 'submitted' });
+    AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'practice' });
+
+    await expect(submit('a1', 'owner1', [{ question: 'q1', selectedOptionIndex: 1 }])).rejects.toMatchObject({
+      status: 409,
+      message: 'Assessment already submitted',
+    });
+    expect(masteryService.upsertForAttempt).not.toHaveBeenCalled();
+  });
+
   it('does not double-count a question id submitted twice', async () => {
     AssessmentConfigItem.findById.mockResolvedValue({ questions: ['q1'], passScore: 50, kind: 'quiz' });
     // Dedup keeps the last occurrence; the second (wrong) answer for q1 wins, so totalPoints stays

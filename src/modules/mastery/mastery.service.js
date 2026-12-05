@@ -170,6 +170,33 @@ async function findRaw(ownerId, conceptId) {
   return MasteryItem.findOne({ owner: ownerId, concept: conceptId });
 }
 
+async function writeMastery(load, write) {
+  let item = await load();
+  for (;;) {
+    // Imported records may predate Mongoose's version field. Initialize it before the first edit.
+    if (item && item.__v == null) {
+      await MasteryItem.updateOne(
+        { _id: item._id, __v: null, deletedAt: null },
+        { $set: { __v: 0 } },
+        { timestamps: false },
+      );
+      item = await load();
+      continue;
+    }
+
+    try {
+      return await write(item);
+    } catch (error) {
+      const insertConflict = !item && error.code === 11000 &&
+        error.keyPattern?.owner === 1 && error.keyPattern?.concept === 1;
+      if (!insertConflict && error.name !== 'VersionError') throw error;
+      // Replay the write against the latest history so scores and counters include every attempt.
+      item = await load();
+      if (!item) throw error;
+    }
+  }
+}
+
 // Called by assessment.service right after an attempt is graded (initial_grading) or a question
 // changes and affected attempts are regraded (regrade). Always appends to history (UC-AP-MST-04).
 // `evidenceType` is the assessment kind (BR-38 w_loại_bài); `aiLevel` the AI-help level 0-4 for
@@ -182,32 +209,32 @@ async function upsertForAttempt(
   { independentCheck = false, evidenceType = 'practice', aiLevel = 0 } = {},
 ) {
   const thresholds = await businessRuleService.getThresholds();
-  let item = await MasteryItem.findOne({ owner: ownerId, concept: conceptId });
   const isCorrectAttempt = attemptScorePercent >= 50;
   const newEntry = { score: attemptScorePercent, reason, evidenceType, aiLevel, at: new Date() };
 
-  if (!item) {
-    const weightedScore = computeWeightedScore([newEntry]);
-    const level = levelFor(weightedScore, 1, thresholds);
-    const learningState = nextLearningStateForAttempt('LEARNING', {
-      score: weightedScore,
-      evidenceCount: countIndependentEvidence([newEntry]),
-      independentCheck,
-      aiLevel,
-    });
-    item = new MasteryItem({
-      owner: ownerId,
-      concept: conceptId,
-      score: weightedScore,
-      level,
-      learningState,
-      attemptsCount: 1,
-      correctCount: isCorrectAttempt ? 1 : 0,
-      lastAttemptAt: new Date(),
-      createdBy: ownerId,
-      history: [{ ...newEntry, level }],
-    });
-  } else {
+  return writeMastery(() => findRaw(ownerId, conceptId), async (item) => {
+    if (!item) {
+      const score = computeWeightedScore([newEntry]);
+      const level = levelFor(score, 1, thresholds);
+      return MasteryItem.create({
+        owner: ownerId,
+        concept: conceptId,
+        score,
+        level,
+        learningState: nextLearningStateForAttempt('LEARNING', {
+          score,
+          evidenceCount: countIndependentEvidence([newEntry]),
+          independentCheck,
+          aiLevel,
+        }),
+        attemptsCount: 1,
+        correctCount: Number(isCorrectAttempt),
+        lastAttemptAt: new Date(),
+        createdBy: ownerId,
+        history: [{ ...newEntry, level }],
+      });
+    }
+
     item.history.push({ ...newEntry, level: item.level });
     item.score = computeWeightedScore(item.history);
     item.attemptsCount += 1;
@@ -222,25 +249,22 @@ async function upsertForAttempt(
     item.lastAttemptAt = new Date();
     item.updatedBy = ownerId;
     item.history[item.history.length - 1].level = item.level;
-  }
-
-  await item.save();
-  return item;
+    await item.save();
+    return item;
+  });
 }
 
 // BR-39: NOT_SEEN→LEARNING khi sinh viên mở nội dung lần đầu. Idempotent - không hạ cấp trạng thái
 // đã tiến xa hơn (PRACTICING trở lên) nếu gọi lại.
 async function openContent(ownerId, conceptId) {
-  const existing = await MasteryItem.findOne({ owner: ownerId, concept: conceptId });
-  if (existing) return existing;
-  return MasteryItem.create({
+  return writeMastery(() => findRaw(ownerId, conceptId), (item) => item ?? MasteryItem.create({
     owner: ownerId,
     concept: conceptId,
     score: 0,
     level: 'novice',
     learningState: 'LEARNING',
     createdBy: ownerId,
-  });
+  }));
 }
 
 // UC-AP-MST-02: seeds Learning State/Mastery right after a placement test, one entry per concept
@@ -250,26 +274,27 @@ async function initializeFromPlacement(ownerId, conceptScores) {
   const created = [];
   for (const { concept, scorePercent } of conceptScores) {
     // eslint-disable-next-line no-await-in-loop
-    const existing = await MasteryItem.findOne({ owner: ownerId, concept });
-    if (existing) continue; // don't overwrite an already-tracked concept
-    const weightedScore = computeWeightedScore([{ score: scorePercent, evidenceType: 'placement', aiLevel: 0, at: new Date(), reason: 'placement_init' }]);
-    const level = deriveLevel(weightedScore, thresholds);
-    // BR-39: "Sau bài đầu vào: đúng từ 50% vào PRACTICING, thấp hơn vào LEARNING".
-    const learningState = scorePercent >= 50 ? 'PRACTICING' : 'LEARNING';
-    // eslint-disable-next-line no-await-in-loop
-    const item = await MasteryItem.create({
-      owner: ownerId,
-      concept,
-      score: weightedScore,
-      level,
-      learningState,
-      attemptsCount: 1,
-      correctCount: scorePercent >= 50 ? 1 : 0,
-      lastAttemptAt: new Date(),
-      createdBy: ownerId,
-      history: [{ score: scorePercent, level, reason: 'placement_init', evidenceType: 'placement', aiLevel: 0 }],
+    const item = await writeMastery(() => findRaw(ownerId, concept), (existing) => {
+      if (existing) return null;
+      const now = new Date();
+      const evidence = { score: scorePercent, reason: 'placement_init', evidenceType: 'placement', aiLevel: 0, at: now };
+      const score = computeWeightedScore([evidence]);
+      const level = deriveLevel(score, thresholds);
+      const passed = scorePercent >= 50;
+      return MasteryItem.create({
+        owner: ownerId,
+        concept,
+        score,
+        level,
+        learningState: passed ? 'PRACTICING' : 'LEARNING',
+        attemptsCount: 1,
+        correctCount: Number(passed),
+        lastAttemptAt: now,
+        createdBy: ownerId,
+        history: [{ ...evidence, level }],
+      });
     });
-    created.push(item);
+    if (item) created.push(item);
   }
   return created;
 }
@@ -285,31 +310,31 @@ async function getTrend(id, requester, { from, to } = {}) {
 
 // UC-MST-06
 async function setGoal(id, requester, goalScore) {
-  const item = await getOwned(id, requester);
-  item.goalScore = goalScore;
-  item.updatedBy = requester.id;
-  await item.save();
-  return item;
+  return writeMastery(() => getOwned(id, requester), async (item) => {
+    item.goalScore = goalScore;
+    item.updatedBy = requester.id;
+    await item.save();
+    return item;
+  });
 }
 
 // UC-MST-07: find-or-create so completing content doesn't require an assessment attempt first.
 async function markContentComplete(ownerId, conceptId, contentRef) {
   const thresholds = await businessRuleService.getThresholds();
-  let item = await MasteryItem.findOne({ owner: ownerId, concept: conceptId });
-  if (!item) {
-    item = new MasteryItem({
+  return writeMastery(() => findRaw(ownerId, conceptId), async (existing) => {
+    const item = existing ?? new MasteryItem({
       owner: ownerId,
       concept: conceptId,
       score: 0,
       level: deriveLevel(0, thresholds),
       createdBy: ownerId,
     });
-  }
-  item.completedContent.push({ contentRef });
-  item.history.push({ score: item.score, level: item.level, reason: 'content_completed' });
-  item.updatedBy = ownerId;
-  await item.save();
-  return item;
+    item.completedContent.push({ contentRef });
+    item.history.push({ score: item.score, level: item.level, reason: 'content_completed' });
+    item.updatedBy = ownerId;
+    await item.save();
+    return item;
+  });
 }
 
 // UC-MST-08
