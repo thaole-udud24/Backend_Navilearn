@@ -12,6 +12,7 @@ const { revokeAllSessions } = require('./account.session.service');
 const { deletePermanently } = require('../data-retention/learning-deletion.service');
 const { pendingDeletion, accountChanged } = require('./account.admin.guard');
 const cloudinary = require('../../integrations/cloudinary');
+const { getStreak, recordStudyActivity, STREAK_BADGES } = require('./account.study-activity.service');
 
 const AVATAR_DIR = path.resolve(env.STORAGE_UPLOAD_DIR, 'avatars');
 
@@ -117,61 +118,6 @@ async function deleteAccount(userId, { password }) {
   }, { $set: pendingDeletion() });
   if (pending.matchedCount !== 1) throw accountChanged();
   await deletePermanently('account', user.id, user.id);
-}
-
-function toDayString(date = new Date()) {
-  return new Date(date).toISOString().slice(0, 10);
-}
-
-// v2.1 §5.9: Chuỗi ngày học (Streak)
-async function getStreak(userId, now = new Date()) {
-  const user = await loadUser(userId);
-  const today = toDayString(now);
-  const yesterday = toDayString(new Date(now.getTime() - 86400000));
-  const last = user.streak?.lastActiveDate ?? null;
-  const rawCurrent = user.streak?.current ?? 0;
-  // If student missed yesterday and hasn't studied today, current streak has reset to 0.
-  const current = last === today || last === yesterday ? rawCurrent : 0;
-  return {
-    current,
-    longest: user.streak?.longest ?? 0,
-    lastActiveDate: last,
-    activeToday: last === today,
-  };
-}
-
-const STREAK_BADGES = [
-  { code: 'STREAK_3', name: 'Khởi động bền bỉ', thresholdDays: 3 },
-  { code: 'STREAK_7', name: 'Tuần lễ vàng', thresholdDays: 7 },
-  { code: 'STREAK_14', name: 'Thói quen thép', thresholdDays: 14 },
-  { code: 'STREAK_30', name: 'Bậc thầy kỷ luật', thresholdDays: 30 },
-];
-
-async function recordStudyActivity(userId, now = new Date()) {
-  const user = await User.findById(userId);
-  if (!user) return null;
-  const today = toDayString(now);
-  const yesterday = toDayString(new Date(now.getTime() - 86400000));
-  const prev = user.streak || { current: 0, longest: 0, lastActiveDate: null };
-  let current = prev.current ?? 0;
-  let longest = prev.longest ?? 0;
-  if (prev.lastActiveDate !== today) {
-    current = prev.lastActiveDate === yesterday ? (prev.current || 0) + 1 : 1;
-    longest = Math.max(prev.longest || 0, current);
-    user.streak = { current, longest, lastActiveDate: today };
-  }
-  const existing = new Set((user.badges || []).map((b) => b.code));
-  const newlyEarned = STREAK_BADGES.filter((b) => current >= b.thresholdDays && !existing.has(b.code));
-  if (newlyEarned.length > 0) {
-    user.badges = [
-      ...(user.badges || []),
-      ...newlyEarned.map((b) => ({ ...b, earnedAt: now })),
-    ];
-  }
-  if (prev.lastActiveDate !== today || newlyEarned.length > 0) {
-    await user.save();
-  }
-  return { current, longest, lastActiveDate: today, activeToday: true, newlyEarned };
 }
 
 async function getBadges(userId) {

@@ -10,7 +10,7 @@ const knowledgeService = require('../knowledge/knowledge.service');
 const Concept = require('../knowledge/knowledge.model');
 const PersonalConcept = require('../knowledge/knowledge.personal.model');
 const businessRuleService = require('../business-rule/business-rule.service');
-const accountMeService = require('../account/account.me.service');
+const { recordStudyActivity } = require('../account/account.study-activity.service');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { dayRange } = require('../../utils/vnTime');
 
@@ -549,7 +549,7 @@ async function updateSession(id, sessionId, requester, data) {
   item.updatedBy = requester.id;
   await item.save();
   if (status === 'done') {
-    await accountMeService.recordStudyActivity(requester.id).catch(() => {});
+    await recordStudyActivity(requester.id);
   }
   return withStageStatus(item);
 }
@@ -580,7 +580,7 @@ async function submitSessionQuiz(id, sessionId, requester, answers) {
     await item.save();
   }
   if (passed) {
-    await accountMeService.recordStudyActivity(requester.id).catch(() => {});
+    await recordStudyActivity(requester.id);
   }
   return { scorePercent, passed, correctCount, totalCount };
 }
