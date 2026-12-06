@@ -806,7 +806,7 @@ async function updateGoal(id, requester, data) {
 
 async function removeGoal(id, requester) {
   const goal = await getOwnedGoal(id, requester);
-  if (goal.status === 'active' || goal.status === 'paused') {
+  if (goal.status === 'active') {
     throw ApiError.conflict('Mục tiêu đang hoạt động, không được phép xóa. Hãy đóng hoặc lưu trữ mục tiêu', 'GOAL_IN_USE');
   }
   // Goals saved on the old 0–100 scale still need to be deletable.

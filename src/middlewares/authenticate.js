@@ -17,7 +17,7 @@ const authenticate = asyncHandler(async (req, res, next) => {
   }
 
   const account = await accessSession.loadSessionAccount(payload);
-  if (!account) throw ApiError.unauthorized('Session not found');
+  if (!account) throw ApiError.unauthorized('Phiên đăng nhập không tồn tại hoặc đã hết hạn');
   req.user = { id: String(account._id), role: account.role, sid: payload.sid };
   return next();
 });
