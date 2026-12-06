@@ -161,6 +161,7 @@ async function getRubric(id) {
 async function updateRubric(id, requesterId, data) {
   const item = await getRubric(id);
   if (data.title !== undefined) item.title = data.title;
+  if (data.totalPoints !== undefined) item.totalPoints = data.totalPoints;
   if (data.criteria !== undefined) item.criteria = data.criteria;
   item.updatedBy = requesterId;
   await item.save();
