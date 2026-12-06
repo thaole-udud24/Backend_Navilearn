@@ -712,9 +712,10 @@ async function assertActiveConcept(conceptId) {
   if (!conceptId) return;
   const Concept = require('../knowledge/knowledge.model');
   const concept = await Concept.findById(conceptId).select('status');
-  if (!concept || concept.status !== 'active') {
-    throw ApiError.badRequest('Môn học này không còn hoạt động', 'CONCEPT_NOT_ACTIVE');
-  }
+  if (concept && concept.status === 'active') return;
+  const custom = await StudentSubjectItem.findOne({ _id: conceptId, deletedAt: null }).select('status');
+  if (custom && custom.status !== 'archived') return;
+  throw ApiError.badRequest('Môn học này không còn hoạt động', 'CONCEPT_NOT_ACTIVE');
 }
 
 const EXAM_TYPE_LABELS = { midterm: 'giữa kỳ', final: 'cuối kỳ', retake: 'thi lại', other: 'ôn thi' };
@@ -763,6 +764,30 @@ async function createGoal(ownerId, data) {
   });
 }
 
+// Self-declared subjects ("môn cá nhân", ST-01) have no catalog Concept — `goal.concept` is then a
+// StudentSubjectItem id. Mongoose's `.populate('concept', 'name')` silently resolves that to `null`
+// instead of erroring (the ref just doesn't match any Concept), and any client reading
+// `goal.concept.name` crashes on it (FE's `conceptName()` in Planner.tsx). Populate manually so a
+// custom subject's name (customTitle) comes through in the same `{ _id, name }` shape as a real one.
+async function populateGoalConceptNames(goals) {
+  const list = Array.isArray(goals) ? goals : [goals];
+  const present = list.filter(Boolean);
+  const ids = [...new Set(present.map((g) => String(g.concept)))];
+  if (!ids.length) return goals;
+  const [concepts, customSubjects] = await Promise.all([
+    Concept.find({ _id: { $in: ids } }, 'name').lean(),
+    StudentSubjectItem.find({ _id: { $in: ids } }, 'customTitle').lean(),
+  ]);
+  const nameById = new Map();
+  concepts.forEach((c) => nameById.set(String(c._id), c.name));
+  customSubjects.forEach((s) => nameById.set(String(s._id), s.customTitle));
+  present.forEach((g) => {
+    const id = String(g.concept);
+    g.concept = { _id: g.concept, name: nameById.get(id) ?? null };
+  });
+  return goals;
+}
+
 async function listGoals(ownerId, query, requester) {
   const { page, limit, skip } = parsePagination(query);
   const subjectIds = await resolveSubjectConceptIds(query.subjectId, requester);
@@ -778,9 +803,10 @@ async function listGoals(ownerId, query, requester) {
     filter.concept = { $in: subjectIds };
   }
   const [items, total] = await Promise.all([
-    PlanningGoal.find(filter).sort({ deadline: 1 }).skip(skip).limit(limit).populate('concept', 'name'),
+    PlanningGoal.find(filter).sort({ deadline: 1 }).skip(skip).limit(limit).lean(),
     PlanningGoal.countDocuments(filter),
   ]);
+  await populateGoalConceptNames(items);
   return { items, meta: buildMeta(page, limit, total) };
 }
 
@@ -817,6 +843,10 @@ async function removeGoal(id, requester) {
     { runValidators: true },
   );
   if (result.matchedCount === 0) throw ApiError.notFound('Goal not found');
+  await PlanningItem.updateMany(
+    { owner: requester.id, goal: id, deletedAt: null },
+    { $set: { deletedAt: new Date() } },
+  );
 }
 
 // B2: one open draft per owner at a time, matching the single-banner wireframe. Upserts in place
@@ -853,10 +883,13 @@ async function saveDraftGoal(ownerId, data) {
 }
 
 async function getOpenDraft(ownerId) {
-  return PlanningGoal.findOne({ owner: ownerId, status: 'draft' }).populate('concept', 'name');
+  const draft = await PlanningGoal.findOne({ owner: ownerId, status: 'draft' }).lean();
+  if (!draft) return draft;
+  await populateGoalConceptNames(draft);
+  return draft;
 }
 
-const ACTIVATE_REQUIRED_FIELDS = ['concept', 'title', 'deadline', 'examName', 'targetScore', 'studyDays', 'minutesPerDay'];
+const ACTIVATE_REQUIRED_FIELDS = ['concept', 'title', 'deadline', 'targetScore', 'studyDays', 'minutesPerDay'];
 
 async function activateDraftGoal(ownerId, goalId, finalData) {
   const goal = await getOwnedGoal(goalId, { id: ownerId });

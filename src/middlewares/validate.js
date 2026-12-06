@@ -8,7 +8,8 @@ const validate =
     const result = schema.safeParse(req[part]);
     if (!result.success) {
       const errors = result.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message }));
-      return next(ApiError.badRequest('Dữ liệu không hợp lệ', 'VALIDATION_ERROR', errors));
+      const firstMsg = errors[0]?.message;
+      return next(ApiError.badRequest(firstMsg || 'Dữ liệu không hợp lệ', 'VALIDATION_ERROR', errors));
     }
     req[part] = result.data;
     return next();

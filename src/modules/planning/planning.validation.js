@@ -88,7 +88,7 @@ const activateGoalSchema = z.object({
   concept: objectId,
   title: z.string().trim().min(1).max(200),
   deadline: z.coerce.date().refine((d) => d > new Date(), 'deadline phải ở tương lai'),
-  examName: z.string().trim().min(1).max(150),
+  examName: z.string().trim().max(150).optional(),
   targetScore: z.number().min(0).max(10),
   // Optional at the schema level: when startDate is also sent, the service re-derives studyDays
   // from startDate/deadline/restDays and ignores whatever's sent here (see applyDerivedStudyDays).

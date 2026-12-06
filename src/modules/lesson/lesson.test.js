@@ -50,10 +50,16 @@ describe('lesson service', () => {
   });
 
   it('publish sets status to published', async () => {
-    const item = { status: 'draft', save: jest.fn().mockResolvedValue(undefined) };
+    const item = { status: 'draft', theoryContent: 'Lý thuyết', questions: ['q1'], save: jest.fn().mockResolvedValue(undefined) };
     LessonItem.findById.mockReturnValue({ populate: () => item });
     await service.publish('l1', 'admin1');
     expect(item.status).toBe('published');
+  });
+
+  it('publish rejects when theoryContent or questions is missing', async () => {
+    const item = { status: 'draft', theoryContent: '', questions: [], save: jest.fn() };
+    LessonItem.findById.mockReturnValue({ populate: () => item });
+    await expect(service.publish('l1', 'admin1')).rejects.toMatchObject({ code: 'LESSON_INCOMPLETE' });
   });
 
   it('list filters by the whole concept subtree, not an exact match (picker reuse case)', async () => {

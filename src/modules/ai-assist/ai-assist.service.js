@@ -12,6 +12,7 @@ const assessmentConfigService = require('../assessment-config/assessment-config.
 const masteryService = require('../mastery/mastery.service');
 const planningService = require('../planning/planning.service');
 const LessonItem = require('../lesson/lesson.model');
+const StudentSubjectItem = require('../student-subject/student-subject.model');
 const { resolveSubjectConceptIds } = require('../../shared/subjectFilter');
 const { ROLES } = require('../../shared/roles');
 const { retrieveContext } = require('../student-document/document-ai.service');
@@ -384,10 +385,7 @@ async function generateTemplateDraft(ownerId, { topic, conceptId, sessionCount =
   const concept = conceptId ? await Concept.findById(conceptId) : null;
   const subject = concept ? concept.name : topic;
 
-  const prompt =
-    `Thiết kế một lộ trình ôn tập gồm đúng ${sessionCount} buổi cho chủ đề: "${subject}".\n` +
-    'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
-    'DAY: <số ngày kể từ lúc bắt đầu, 1-60> | DURATION: <phút, 15-120> | THEORY: <tóm tắt lý thuyết ngắn 1-2 câu> | NOTE: <hoạt động ngắn bằng tiếng Việt>';
+  const prompt = buildInstructionalPlanPrompt({ sessionCount, subject });
 
   const { answer } = await askOrLogFailure(ownerId, conceptId ?? null, 'generate_template', prompt);
   let steps = parseGeneratedTemplateSteps(answer);
@@ -423,8 +421,40 @@ async function generateTemplateDraft(ownerId, { topic, conceptId, sessionCount =
 
 // `CONCEPT:` is optional in the line so a plain 3-field response (no leaf list was offered, or the
 // AI ignored the extra field) still parses — see generateStudyPlan below.
+function buildInstructionalPlanPrompt({ sessionCount, subject, extraContext = '', conceptFieldFormat = '' }) {
+  return (
+    `Bạn là chuyên gia thiết kế chương trình đào tạo và phương pháp học tập (Instructional Designer). Hãy xây dựng một lộ trình ôn tập khoa học, có tính liên kết và giúp người học thực sự nắm vững kiến thức.\n\n` +
+    `NHIỆM VỤ:\n` +
+    `Thiết kế một lộ trình ôn tập gồm đúng ${sessionCount} buổi cho chủ đề: "${subject}".\n` +
+    `${extraContext}\n` +
+    `I. PHÂN TÍCH VÀ PHÂN CHIA KIẾN THỨC\n` +
+    `- Xác định các nhóm kiến thức, khái niệm, nguyên lý và kỹ năng trọng tâm.\n` +
+    `- Sắp xếp nội dung từ nền tảng đến nâng cao, từ dễ đến khó.\n` +
+    `- Đảm bảo các buổi có sự kế thừa kiến thức và không trùng lặp.\n` +
+    `- Bao phủ đầy đủ các nội dung quan trọng của chủ đề.\n\n` +
+    `II. THIẾT KẾ TIẾN TRÌNH HỌC\n` +
+    `Phân bổ linh hoạt theo số buổi:\n` +
+    `- Giai đoạn 1: Xây dựng kiến thức nền tảng và nhận diện các khái niệm cốt lõi.\n` +
+    `- Giai đoạn 2: Học sâu từng nhóm kiến thức, nguyên lý và phương pháp giải quyết vấn đề.\n` +
+    `- Giai đoạn 3: Vận dụng kiến thức thông qua bài tập và tình huống thực tế.\n` +
+    `- Giai đoạn 4: Ôn tập tổng hợp, giải đề và đánh giá mức độ thành thạo.\n\n` +
+    `III. YÊU CẦU CHO TỪNG BUỔI HỌC\n` +
+    `1. THEORY: Tóm tắt lý thuyết trọng tâm, nêu rõ khái niệm/phương pháp và ví dụ minh hoạ cụ thể.\n` +
+    `2. NOTE: Đưa ra hoạt động học tập cụ thể để người học chủ động tiếp thu kiến thức.\n` +
+    `3. EXERCISE: BẮT BUỘC mỗi buổi phải có bài tập thực hành hoặc kiểm tra kiến thức bám sát THEORY.\n\n` +
+    `IV. ĐỊNH DẠNG ĐẦU RA\n` +
+    `Chỉ trả về đúng ${sessionCount} dòng, mỗi buổi một dòng theo cấu trúc:\n` +
+    `DAY: <số ngày 1-60> | DURATION: <số phút 15-120>${conceptFieldFormat} | TITLE: <tên buổi học cụ thể> | THEORY: <lý thuyết trọng tâm và ví dụ minh hoạ, không chứa dấu gạch đứng> | NOTE: <hoạt động học tập cụ thể, không chứa dấu gạch đứng> | EXERCISE: <bài tập thực hành cụ thể, không chứa dấu gạch đứng>\n\n` +
+    `TUYỆT ĐỐI:\n` +
+    `- Không thêm lời mở đầu hoặc kết luận.\n` +
+    `- Không đánh số buổi bên ngoài cấu trúc.\n` +
+    `- Không sử dụng Markdown.\n` +
+    `- Không bỏ trống bất kỳ trường nào.`
+  );
+}
+
 const PLAN_SESSION_LINE =
-  /^DAY:\s*(\d+)\s*\|\s*DURATION:\s*(\d+)\s*(?:\|\s*CONCEPT:\s*(\S+)\s*)?(?:\|\s*TITLE:\s*([^|]+)\s*)?(?:\|\s*CONTENT:\s*([^|]+)\s*)?\|\s*NOTE:\s*(.+)$/i;
+  /^DAY:\s*(\d+)\s*\|\s*DURATION:\s*(\d+)\s*(?:\|\s*CONCEPT:\s*(\S+)\s*)?(?:\|\s*TITLE:\s*([^|]+)\s*)?(?:\|\s*(?:CONTENT|THEORY):\s*([^|]+)\s*)?\|\s*NOTE:\s*([^|]+?)(?:\s*\|\s*EXERCISE:\s*(.+))?$/i;
 
 // `validLeafIds`, when given, is the exact set of real descendant leaf Concept ids the AI was
 // offered — a `CONCEPT:` tag is only trusted (kept, otherwise `null`) when it is one of those ids,
@@ -438,12 +468,15 @@ function parseGeneratedSessions(raw, validLeafIds) {
     .filter(Boolean)
     .map((m) => {
       const tagged = m[3] && /^[a-f\d]{24}$/i.test(m[3]) ? m[3] : null;
+      const theory = m[5]?.trim() || '';
+      const exercise = m[7]?.trim() || '';
+      const combinedTheory = [theory, exercise ? `Bài tập thực hành: ${exercise}` : ''].filter(Boolean).join('\n\n');
       return {
         dayOffset: Math.min(60, Math.max(1, Number(m[1]))),
         durationMin: Math.min(180, Math.max(15, Number(m[2]))),
         concept: tagged && (!leafSet || leafSet.has(tagged)) ? tagged : null,
         title: m[4]?.trim().slice(0, 150) || '',
-        theoryContent: m[5]?.trim().slice(0, 8000) || '',
+        theoryContent: combinedTheory.slice(0, 8000),
         note: m[6].trim().slice(0, 300),
       };
     });
@@ -457,10 +490,14 @@ const SESSION_EXERCISE_COUNT = 3;
 // actual exercises, not just a title and some theory text.
 async function generateSessionQuestions(ownerId, conceptId, count = SESSION_EXERCISE_COUNT) {
   const ids = [];
+  let topicName = (await Concept.findById(conceptId))?.name;
+  if (!topicName) {
+    const custom = await StudentSubjectItem.findById(conceptId);
+    topicName = custom?.customTitle || custom?.name;
+  }
+  if (!topicName) return ids;
   for (let i = 0; i < count; i += 1) {
-    const concept = await Concept.findById(conceptId);
-    if (!concept) break;
-    const prompt = `Generate a medium multiple-choice question about "${concept.name}". ${MCQ_FORMAT_INSTRUCTIONS}`;
+    const prompt = `Tạo một câu hỏi trắc nghiệm mức trung bình bằng tiếng Việt về chủ đề "${topicName}". ${MCQ_FORMAT_INSTRUCTIONS}`;
     // eslint-disable-next-line no-await-in-loop
     const { answer } = await askOrLogFailure(ownerId, conceptId, 'practice_question', prompt);
     const { valid, text, options } = validateGeneratedQuestionShape(answer);
@@ -486,8 +523,16 @@ async function generateSessionQuestions(ownerId, conceptId, count = SESSION_EXER
 // the student still confirms it (BR-37/BR-54) before it becomes active, same as an ADP replan.
 async function generateStudyPlan(ownerId, goalId) {
   const goal = await planningService.getOwnedGoal(goalId, { id: ownerId });
+  // Self-declared subjects ("môn cá nhân") have no catalog Concept — goal.concept is then the
+  // StudentSubject's own id. Fall back to its customTitle so the AI path works for them too,
+  // instead of throwing CONCEPT_NOT_FOUND and leaving the student with an empty roadmap.
   const concept = await Concept.findById(goal.concept);
-  if (!concept) throw ApiError.badRequest('Concept not found', 'CONCEPT_NOT_FOUND');
+  let conceptName = concept?.name;
+  if (!concept) {
+    const customSubject = await StudentSubjectItem.findById(goal.concept);
+    if (!customSubject) throw ApiError.badRequest('Concept not found', 'CONCEPT_NOT_FOUND');
+    conceptName = customSubject.customTitle;
+  }
 
   const daysLeft = Math.max(1, Math.ceil((new Date(goal.deadline).getTime() - Date.now()) / 86400000));
   const sessionCount = Math.min(6, Math.max(2, Math.round(daysLeft / 3)));
@@ -509,11 +554,12 @@ async function generateStudyPlan(ownerId, goalId) {
     : '';
   const conceptFieldFormat = leaves.length ? ' | CONCEPT: <ID kiến thức phù hợp nhất ở trên>' : '';
 
-  const prompt =
-    `Tạo lộ trình học gồm đúng ${sessionCount} buổi để đạt mục tiêu "${goal.title}" cho chủ đề "${concept.name}" trong ${daysLeft} ngày tới.\n` +
-    `${personalization}${leafListLine}\n` +
-    'Trả lời CHÍNH XÁC theo định dạng này, mỗi buổi một dòng, không thêm chữ nào khác:\n' +
-    `DAY: <số ngày kể từ hôm nay, 1-60> | DURATION: <phút, 15-120>${conceptFieldFormat} | TITLE: <tên chặng cụ thể> | CONTENT: <kiến thức và hướng dẫn học cụ thể, 2-3 câu, không chứa dấu gạch đứng> | NOTE: <hoạt động ngắn bằng tiếng Việt>`;
+  const prompt = buildInstructionalPlanPrompt({
+    sessionCount,
+    subject: `${conceptName} (mục tiêu: ${goal.title}, trong ${daysLeft} ngày tới)`,
+    extraContext: `${personalization}${leafListLine}`,
+    conceptFieldFormat,
+  });
 
   const { answer } = await askOrLogFailure(ownerId, goal.concept, 'generate_plan', prompt);
   let parsed = parseGeneratedSessions(answer, leafIds);
@@ -525,9 +571,9 @@ async function generateStudyPlan(ownerId, goalId) {
       dayOffset: Math.max(1, Math.round(((i + 1) * daysLeft) / sessionCount)),
       durationMin: 30,
       concept: null,
-      title: `Ôn tập ${concept.name} - buổi ${i + 1}`,
+      title: `Ôn tập ${conceptName} - buổi ${i + 1}`,
       theoryContent: '',
-      note: `Ôn tập ${concept.name}`,
+      note: `Ôn tập ${conceptName}`,
     }));
   }
 
@@ -536,7 +582,7 @@ async function generateStudyPlan(ownerId, goalId) {
   const lessonByConcept = new Map();
   for (const lesson of lessons) {
     const key = String(lesson.concept);
-    if (!lessonByConcept.has(key) && (lesson.theoryContent?.trim() || lesson.questions?.length)) {
+    if (!lessonByConcept.has(key) && lesson.theoryContent?.trim() && lesson.questions?.length) {
       lessonByConcept.set(key, lesson);
     }
   }
@@ -558,7 +604,7 @@ async function generateStudyPlan(ownerId, goalId) {
       concept: sessionConcept,
       startAt,
       durationMin,
-      title: lesson?.title || title || note || `Ôn tập ${concept.name} - buổi ${index + 1}`,
+      title: lesson?.title || title || note || `Ôn tập ${conceptName} - buổi ${index + 1}`,
       objectives: lesson?.objectives || [],
       theoryContent: lesson?.theoryContent?.trim() || theoryContent || note,
       questions,

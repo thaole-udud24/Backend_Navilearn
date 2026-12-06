@@ -86,6 +86,12 @@ async function remove(id, requesterId) {
 
 async function publish(id, requesterId) {
   const item = await getById(id);
+  if (!item.theoryContent?.trim() || !item.questions?.length) {
+    throw ApiError.badRequest(
+      'Bài học phải có nội dung lý thuyết và ít nhất 1 câu hỏi trước khi xuất bản',
+      'LESSON_INCOMPLETE',
+    );
+  }
   item.status = 'published';
   item.updatedBy = requesterId;
   await item.save();

@@ -27,8 +27,20 @@ async function resolveSubjectConceptIds(subjectId, requester) {
   const subject = await Concept.findOne({ _id: subjectId, status: 'active' })
     .select('_id parentConcept')
     .lean();
+
   if (!subject) {
-    throw ApiError.notFound('Môn học không tồn tại', 'SUBJECT_NOT_FOUND');
+    // Self-declared subject ("môn cá nhân", ST-01): it has no catalog Concept at all — `subjectId`
+    // is then the student's own StudentSubjectItem id. It has no descendant knowledge tree either,
+    // so it resolves to just itself; ownership IS the enrollment check (no other student can pass
+    // someone else's custom-subject id here).
+    const custom = await StudentSubjectItem.findOne({
+      _id: subjectId,
+      owner: requester?.id,
+      concept: null,
+      archivedAt: null,
+    }).select('_id').lean();
+    if (!custom) throw ApiError.notFound('Môn học không tồn tại', 'SUBJECT_NOT_FOUND');
+    return [custom._id];
   }
 
   if (requester?.role === ROLES.STUDENT) {

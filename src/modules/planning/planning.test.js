@@ -417,11 +417,15 @@ describe('planning draft goal wizard (B2/B7)', () => {
   });
 
   it('getOpenDraft returns the owner draft, if any', async () => {
-    const populate = jest.fn().mockResolvedValue({ status: 'draft' });
-    Goal.findOne.mockReturnValue({ populate });
+    const lean = jest.fn().mockResolvedValue({ status: 'draft', concept: 'c1' });
+    Goal.findOne.mockReturnValue({ lean });
+    const Concept = require('../knowledge/knowledge.model');
+    const StudentSubjectItem = require('../student-subject/student-subject.model');
+    Concept.find.mockReturnValue({ lean: () => Promise.resolve([]) });
+    StudentSubjectItem.find.mockReturnValue({ lean: () => Promise.resolve([]) });
     const result = await service.getOpenDraft('u1');
     expect(Goal.findOne).toHaveBeenCalledWith({ owner: 'u1', status: 'draft' });
-    expect(result).toEqual({ status: 'draft' });
+    expect(result).toEqual({ status: 'draft', concept: { _id: 'c1', name: null } });
   });
 
   it('activate fails with a clear error if required fields are missing', async () => {
